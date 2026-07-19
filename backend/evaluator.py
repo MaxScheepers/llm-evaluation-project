@@ -1,0 +1,134 @@
+"""
+Orchestrates a full evaluation run across all models and tasks.
+
+Flow:
+  1. Load tasks from data/tasks.json and upsert into DB.
+  2. Register all models in DB.
+  3. For each model × task × run_index (0, 1, 2):
+       - Call model.generate(prompt)
+       - Score the answer
+       - Persist the result
+  4. Mark the run as completed.
+"""
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+from database import (
+    create_run,
+    finish_run,
+    get_all_tasks,
+    insert_result,
+    upsert_model,
+    upsert_tasks,
+    init_db,
+)
+from models import BaseModel, build_default_models
+from scoring import score
+
+TASKS_PATH = Path(__file__).parent.parent / "data" / "tasks.json"
+REPETITIONS = 3  # number of times each task is run per model
+
+
+def load_tasks() -> list[dict[str, Any]]:
+    with open(TASKS_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+async def _evaluate_single(
+    model: BaseModel,
+    task: dict[str, Any],
+    run_id: int,
+    run_index: int,
+    sem: asyncio.Semaphore,
+) -> None:
+    """Run one model on one task (one repetition) with concurrency control."""
+    async with sem:
+        try:
+            response = await model.generate(task["prompt"])
+            correctness = await score(
+                method=task["scoring_method"],
+                question=task["prompt"],
+                reference=task["reference_answer"],
+                model_answer=response.text,
+            )
+            insert_result(
+                run_id=run_id,
+                model_id=model.model_id,
+                task_id=task["id"],
+                run_index=run_index,
+                model_answer=response.text,
+                correctness_score=correctness,
+                latency_ms=response.latency_ms,
+                cost_per_query=response.cost_usd,
+            )
+            print(
+                f"  [{model.model_id}] task={task['id']} "
+                f"rep={run_index} score={correctness:.2f} "
+                f"latency={response.latency_ms:.0f}ms"
+            )
+        except Exception as exc:
+            print(f"  [ERROR] model={model.model_id} task={task['id']} rep={run_index}: {exc}")
+            # Insert a null result so the run remains consistent
+            insert_result(
+                run_id=run_id,
+                model_id=model.model_id,
+                task_id=task["id"],
+                run_index=run_index,
+                model_answer="",
+                correctness_score=0.0,
+                latency_ms=0.0,
+                cost_per_query=0.0,
+            )
+
+
+async def run_evaluation(
+    models: list[BaseModel] | None = None,
+    max_concurrent: int = 4,
+) -> int:
+    """
+    Run a full evaluation. Returns the run_id of the completed run.
+
+    Args:
+        models:          Override the default model list (useful for testing).
+        max_concurrent:  Maximum simultaneous model API calls.
+    """
+    init_db()
+
+    if models is None:
+        models = build_default_models()
+
+    # Sync DB with current model list
+    for m in models:
+        upsert_model(m.model_id, m.model_id, m.provider, m.model_type)
+
+    # Load and sync tasks
+    raw_tasks = load_tasks()
+    upsert_tasks(raw_tasks)
+    tasks = get_all_tasks()
+
+    run_id = create_run()
+    print(f"[evaluator] Starting run #{run_id} — {len(models)} models × {len(tasks)} tasks × {REPETITIONS} reps")
+
+    sem = asyncio.Semaphore(max_concurrent)
+
+    # Build all coroutines upfront; asyncio.gather runs them with the semaphore
+    coros = [
+        _evaluate_single(model, task, run_id, rep, sem)
+        for model in models
+        for task in tasks
+        for rep in range(REPETITIONS)
+    ]
+
+    try:
+        await asyncio.gather(*coros)
+        finish_run(run_id, "completed")
+        print(f"[evaluator] Run #{run_id} completed.")
+    except Exception as exc:
+        finish_run(run_id, "failed")
+        print(f"[evaluator] Run #{run_id} failed: {exc}")
+        raise
+
+    return run_id

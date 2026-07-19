@@ -1,0 +1,36 @@
+# Environment variables — never commit API keys
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.mypy_cache/
+.ruff_cache/
+
+# SQLite database (generated at runtime)
+results/eval.db
+results/*.db
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Next.js
+frontend/.next/
+frontend/node_modules/
+frontend/out/
+
+# Tilt
+.tilt_modules/

@@ -1,0 +1,282 @@
+[
+  {
+    "id": "fact_001",
+    "category": "factual",
+    "prompt": "What is the capital of Australia?",
+    "reference_answer": "Canberra",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "fact_002",
+    "category": "factual",
+    "prompt": "How many planets are in our solar system?",
+    "reference_answer": "8",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "fact_003",
+    "category": "factual",
+    "prompt": "What is the chemical symbol for gold?",
+    "reference_answer": "Au",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "fact_004",
+    "category": "factual",
+    "prompt": "In what year did World War II end?",
+    "reference_answer": "1945",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "fact_005",
+    "category": "factual",
+    "prompt": "What is the speed of light in a vacuum in meters per second?",
+    "reference_answer": "299792458",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "fact_006",
+    "category": "factual",
+    "prompt": "Who wrote the play Hamlet?",
+    "reference_answer": "William Shakespeare",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "fact_007",
+    "category": "factual",
+    "prompt": "What is the largest ocean on Earth?",
+    "reference_answer": "Pacific Ocean",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "fact_008",
+    "category": "factual",
+    "prompt": "What element has the atomic number 1?",
+    "reference_answer": "Hydrogen",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "fact_009",
+    "category": "factual",
+    "prompt": "What is the currency of Japan?",
+    "reference_answer": "Yen",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "fact_010",
+    "category": "factual",
+    "prompt": "What is the tallest mountain in the world?",
+    "reference_answer": "Mount Everest",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "reasoning_001",
+    "category": "reasoning",
+    "prompt": "A train departs at 8:15 AM and travels for 2 hours and 45 minutes. What time does it arrive?",
+    "reference_answer": "11:00 AM",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "reasoning_002",
+    "category": "reasoning",
+    "prompt": "If a store sells apples for $0.75 each and a customer buys 8 apples and pays with a $10 bill, how much change do they receive?",
+    "reference_answer": "$4.00",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "reasoning_003",
+    "category": "reasoning",
+    "prompt": "A rectangle has a length of 12 cm and a width of 5 cm. What is its area in square centimeters?",
+    "reference_answer": "60",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "reasoning_004",
+    "category": "reasoning",
+    "prompt": "There are 5 red balls and 3 blue balls in a bag. If you pick one ball at random, what is the probability of picking a red ball? Express as a fraction.",
+    "reference_answer": "5/8",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "reasoning_005",
+    "category": "reasoning",
+    "prompt": "Alice is twice as old as Bob. Bob is 15 years old. In 5 years, how old will Alice be?",
+    "reference_answer": "35",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "reasoning_006",
+    "category": "reasoning",
+    "prompt": "A car travels at 60 km/h. How many kilometers does it cover in 2.5 hours?",
+    "reference_answer": "150",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "reasoning_007",
+    "category": "reasoning",
+    "prompt": "What is 15% of 240?",
+    "reference_answer": "36",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "reasoning_008",
+    "category": "reasoning",
+    "prompt": "A pizza is cut into 8 equal slices. If 3 people each eat 2 slices, how many slices remain?",
+    "reference_answer": "2",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "reasoning_009",
+    "category": "reasoning",
+    "prompt": "If it takes 5 machines 5 minutes to make 5 widgets, how many minutes does it take 100 machines to make 100 widgets?",
+    "reference_answer": "5",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "reasoning_010",
+    "category": "reasoning",
+    "prompt": "A ladder 10 meters long leans against a wall. The base of the ladder is 6 meters from the wall. How high up the wall does the ladder reach?",
+    "reference_answer": "8",
+    "scoring_method": "exact_match"
+  },
+  {
+    "id": "code_001",
+    "category": "code",
+    "prompt": "Write a Python function that takes a list of integers and returns the list sorted in descending order.",
+    "reference_answer": "def sort_desc(lst): return sorted(lst, reverse=True)",
+    "scoring_method": "llm_judge"
+  },
+  {
+    "id": "code_002",
+    "category": "code",
+    "prompt": "Write a Python function that checks whether a given string is a palindrome (reads the same forwards and backwards). Ignore case.",
+    "reference_answer": "def is_palindrome(s): s = s.lower(); return s == s[::-1]",
+    "scoring_method": "llm_judge"
+  },
+  {
+    "id": "code_003",
+    "category": "code",
+    "prompt": "Write a Python function that takes a list of numbers and returns their average. Return 0 for an empty list.",
+    "reference_answer": "def average(lst): return sum(lst) / len(lst) if lst else 0",
+    "scoring_method": "llm_judge"
+  },
+  {
+    "id": "code_004",
+    "category": "code",
+    "prompt": "Write a Python function that takes a string and returns the number of vowels (a, e, i, o, u) in it, case-insensitive.",
+    "reference_answer": "def count_vowels(s): return sum(1 for c in s.lower() if c in 'aeiou')",
+    "scoring_method": "llm_judge"
+  },
+  {
+    "id": "code_005",
+    "category": "code",
+    "prompt": "Write a Python function that takes two lists and returns a list of elements that appear in both (intersection), without duplicates.",
+    "reference_answer": "def intersection(a, b): return list(set(a) & set(b))",
+    "scoring_method": "llm_judge"
+  },
+  {
+    "id": "code_006",
+    "category": "code",
+    "prompt": "Write a Python function that takes a positive integer n and returns the nth Fibonacci number (0-indexed: fib(0)=0, fib(1)=1).",
+    "reference_answer": "def fib(n):\n    a, b = 0, 1\n    for _ in range(n):\n        a, b = b, a + b\n    return a",
+    "scoring_method": "llm_judge"
+  },
+  {
+    "id": "code_007",
+    "category": "code",
+    "prompt": "Write a Python function that flattens a nested list one level deep. For example, [[1,2],[3,[4]]] should return [1, 2, 3, [4]].",
+    "reference_answer": "def flatten_one(lst): return [item for sublist in lst for item in sublist]",
+    "scoring_method": "llm_judge"
+  },
+  {
+    "id": "code_008",
+    "category": "code",
+    "prompt": "Write a Python function that takes a dictionary and returns a new dictionary with keys and values swapped.",
+    "reference_answer": "def swap_dict(d): return {v: k for k, v in d.items()}",
+    "scoring_method": "llm_judge"
+  },
+  {
+    "id": "code_009",
+    "category": "code",
+    "prompt": "Write a Python function that checks if a number is prime. Return True if prime, False otherwise.",
+    "reference_answer": "def is_prime(n):\n    if n < 2: return False\n    for i in range(2, int(n**0.5)+1):\n        if n % i == 0: return False\n    return True",
+    "scoring_method": "llm_judge"
+  },
+  {
+    "id": "code_010",
+    "category": "code",
+    "prompt": "Write a Python function that takes a list of strings and returns a dictionary mapping each string to its length.",
+    "reference_answer": "def str_lengths(lst): return {s: len(s) for s in lst}",
+    "scoring_method": "llm_judge"
+  },
+  {
+    "id": "summary_001",
+    "category": "summarization",
+    "prompt": "Summarize the following text in one sentence: The Internet of Things (IoT) refers to the network of physical devices, vehicles, appliances, and other objects embedded with sensors, software, and connectivity that enables them to collect and exchange data. These connected devices range from simple household items like smart thermostats to complex industrial machinery. By collecting and sharing data, IoT devices enable automation, remote monitoring, and data-driven decision-making across many sectors including healthcare, agriculture, transportation, and manufacturing.",
+    "reference_answer": "The Internet of Things connects physical devices with sensors and software to collect and share data, enabling automation and data-driven decisions across industries.",
+    "scoring_method": "embedding_similarity"
+  },
+  {
+    "id": "summary_002",
+    "category": "summarization",
+    "prompt": "Summarize the following text in one sentence: Photosynthesis is the process by which green plants, algae, and some bacteria convert light energy, usually from the sun, into chemical energy stored as glucose. This process occurs primarily in the chloroplasts of plant cells and requires carbon dioxide from the air and water from the soil. Oxygen is released as a byproduct, making photosynthesis fundamental to life on Earth by producing the oxygen in our atmosphere and forming the base of most food chains.",
+    "reference_answer": "Photosynthesis is the process by which plants convert sunlight, carbon dioxide, and water into glucose and oxygen, sustaining life on Earth.",
+    "scoring_method": "embedding_similarity"
+  },
+  {
+    "id": "summary_003",
+    "category": "summarization",
+    "prompt": "Summarize the following text in one sentence: Machine learning is a subfield of artificial intelligence that enables computers to learn from data and improve their performance on tasks without being explicitly programmed. Instead of following rigid rules, machine learning systems identify patterns in large datasets and use those patterns to make predictions or decisions. The three main types are supervised learning, unsupervised learning, and reinforcement learning, each suited to different kinds of problems.",
+    "reference_answer": "Machine learning is an AI technique that allows computers to learn patterns from data and make predictions without explicit programming.",
+    "scoring_method": "embedding_similarity"
+  },
+  {
+    "id": "summary_004",
+    "category": "summarization",
+    "prompt": "Summarize the following text in one sentence: The Renaissance was a cultural and intellectual movement that began in Italy during the 14th century and spread throughout Europe over the following two centuries. It was characterized by renewed interest in classical Greek and Roman art, literature, and philosophy, and led to major advances in painting, sculpture, architecture, music, mathematics, and science. Key figures of the Renaissance include Leonardo da Vinci, Michelangelo, Galileo Galilei, and Nicolaus Copernicus.",
+    "reference_answer": "The Renaissance was a 14th–16th century European cultural movement that revived classical learning and produced major advances in art, science, and philosophy.",
+    "scoring_method": "embedding_similarity"
+  },
+  {
+    "id": "summary_005",
+    "category": "summarization",
+    "prompt": "Summarize the following text in one sentence: Blockchain is a distributed ledger technology that stores data in linked blocks, each containing a cryptographic hash of the previous block, transaction data, and a timestamp. Once recorded, the data in a block cannot be altered retroactively without altering all subsequent blocks, which requires consensus from the network. This design makes blockchain resistant to data modification and fraud, and it underpins cryptocurrencies like Bitcoin as well as supply chain management, voting systems, and smart contracts.",
+    "reference_answer": "Blockchain is a tamper-resistant distributed ledger that stores data in cryptographically linked blocks, underpinning cryptocurrencies and other trust-dependent applications.",
+    "scoring_method": "embedding_similarity"
+  },
+  {
+    "id": "summary_006",
+    "category": "summarization",
+    "prompt": "Summarize the following text in one sentence: Climate change refers to long-term shifts in global temperatures and weather patterns, primarily driven since the mid-20th century by human activities such as burning fossil fuels, deforestation, and industrial processes that release greenhouse gases including carbon dioxide and methane into the atmosphere. These gases trap heat from the sun, causing the planet to warm—a phenomenon known as the greenhouse effect. Consequences include rising sea levels, more frequent and severe weather events, shifting ecosystems, and threats to food and water security worldwide.",
+    "reference_answer": "Climate change is the long-term warming of Earth caused mainly by human-produced greenhouse gas emissions, leading to rising seas, extreme weather, and ecosystem disruption.",
+    "scoring_method": "embedding_similarity"
+  },
+  {
+    "id": "summary_007",
+    "category": "summarization",
+    "prompt": "Summarize the following text in one sentence: Antibiotics are medicines used to treat bacterial infections by either killing bacteria or inhibiting their growth. They were first discovered in 1928 when Alexander Fleming observed that the mold Penicillium notatum killed surrounding bacteria. Since then, hundreds of antibiotics have been developed, saving millions of lives. However, overuse and misuse of antibiotics have led to antibiotic resistance, where bacteria evolve mechanisms to survive antibiotic treatment, making infections harder to treat and posing a major global health threat.",
+    "reference_answer": "Antibiotics treat bacterial infections and have saved millions of lives since penicillin's discovery, but overuse has fueled dangerous antibiotic resistance.",
+    "scoring_method": "embedding_similarity"
+  },
+  {
+    "id": "summary_008",
+    "category": "summarization",
+    "prompt": "Summarize the following text in one sentence: Quantum computing is an emerging technology that uses the principles of quantum mechanics—specifically superposition and entanglement—to process information in fundamentally different ways from classical computers. While a classical bit can only be 0 or 1, a quantum bit (qubit) can exist in multiple states simultaneously, allowing quantum computers to perform certain calculations exponentially faster than their classical counterparts. Potential applications include drug discovery, optimization problems, cryptography, and materials science, though practical large-scale quantum computers remain a significant engineering challenge.",
+    "reference_answer": "Quantum computing uses quantum mechanical properties like superposition and entanglement to process information exponentially faster than classical computers for select problems.",
+    "scoring_method": "embedding_similarity"
+  },
+  {
+    "id": "summary_009",
+    "category": "summarization",
+    "prompt": "Summarize the following text in one sentence: The human genome is the complete set of DNA in a human cell, comprising approximately 3 billion base pairs organized into 23 pairs of chromosomes. Genes are specific sequences of DNA that encode instructions for making proteins, which perform most of the work in cells. The Human Genome Project, completed in 2003, was an international scientific effort that sequenced the entire human genome for the first time, revealing that humans have approximately 20,000–25,000 protein-coding genes and opening new frontiers in medicine, genetics, and biology.",
+    "reference_answer": "The Human Genome Project completed in 2003 sequenced humanity's 3-billion base-pair DNA blueprint, identifying roughly 20,000–25,000 genes and transforming medicine.",
+    "scoring_method": "embedding_similarity"
+  },
+  {
+    "id": "summary_010",
+    "category": "summarization",
+    "prompt": "Summarize the following text in one sentence: Neural networks are a class of machine learning models loosely inspired by the structure of biological brains, consisting of layers of interconnected nodes (neurons) that process and transform input data. During training, the connections between neurons are adjusted based on the difference between the network's predictions and the correct answers, a process called backpropagation. Deep neural networks with many layers—known as deep learning—have achieved remarkable performance in image recognition, natural language processing, speech recognition, and many other domains.",
+    "reference_answer": "Neural networks are layered machine learning models trained via backpropagation that power deep learning breakthroughs in vision, language, and speech.",
+    "scoring_method": "embedding_similarity"
+  }
+]
