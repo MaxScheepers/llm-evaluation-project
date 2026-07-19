@@ -1,0 +1,22 @@
+# Secrets niemals ins Image
+.env
+
+# Laufzeit-Daten — werden per Volume gemountet, nicht eingebaut
+results/
+
+# Python-Bytecode
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
+
+# Virtuelle Umgebungen
+.venv/
+venv/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store

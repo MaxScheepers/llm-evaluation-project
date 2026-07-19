@@ -1,0 +1,48 @@
+# docker-compose.yml
+# Startet den gesamten Stack mit: docker compose up --build
+#
+# Konzept: Jeder Service ist ein Container. Sie teilen sich ein
+# gemeinsames Netzwerk ("llm-eval-net") und können sich gegenseitig
+# über den Service-Namen ansprechen (z.B. http://backend:8000).
+
+services:
+
+  # ── Backend (FastAPI) ─────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend   # Docker sucht hier nach dem Dockerfile
+    ports:
+      - "8000:8000"        # host:container — localhost:8000 → Container:8000
+    env_file:
+      - path: .env         # Lädt GEMINI_API_KEY, GROQ_API_KEY aus deiner .env
+        required: false    # Kein Fehler wenn .env noch nicht existiert (z.B. nach Clone)
+    environment:
+      # host.docker.internal ist ein von Docker auf Mac/Windows automatisch
+      # bereitgestellter DNS-Name, der auf den Host-Rechner zeigt.
+      # So erreicht der Container dein lokal laufendes Ollama.
+      OLLAMA_BASE_URL: http://host.docker.internal:11434
+    volumes:
+      # Das results/-Verzeichnis wird als Volume gemountet.
+      # Dadurch bleibt eval.db auf deinem Host erhalten, auch wenn
+      # der Container neu gebaut oder gelöscht wird.
+      - ./results:/app/results
+    networks:
+      - llm-eval-net
+    restart: unless-stopped
+
+  # ── Frontend (Next.js) — wird aktiviert sobald das Frontend fertig ist ────
+  # frontend:
+  #   build:
+  #     context: ./frontend
+  #   ports:
+  #     - "3000:3000"
+  #   environment:
+  #     NEXT_PUBLIC_API_URL: http://localhost:8000
+  #   networks:
+  #     - llm-eval-net
+  #   depends_on:
+  #     - backend
+
+networks:
+  llm-eval-net:
+    driver: bridge
