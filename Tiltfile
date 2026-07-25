@@ -38,6 +38,22 @@ docker_build(
     ignore=["**/__pycache__", "**/*.pyc", "../results/"],
 )
 
+# ── Frontend (Next.js) ─────────────────────────────────────────────────────
+#
+# node_modules wird nicht gesynct — das läuft nur im Container.
+# Änderungen an Quellcode werden direkt in den Container kopiert;
+# Next.js Hot Reload übernimmt den Rest (kein Neustart nötig).
+#
+docker_build(
+    "llm-eval-frontend",
+    "./frontend",
+    live_update=[
+        fall_back_on(["./frontend/package.json", "./frontend/package-lock.json"]),
+        sync("./frontend", "/app"),
+    ],
+    ignore=["./frontend/node_modules", "./frontend/.next"],
+)
+
 # ── 2. docker-compose einbinden ────────────────────────────────────────────
 #
 # Tilt liest die bestehende docker-compose.yml und startet alle Services daraus.
@@ -60,5 +76,13 @@ dc_resource(
     links=[
         link("http://localhost:8000/health", "Health Check"),
         link("http://localhost:8000/docs",   "API Docs (Swagger)"),
+    ],
+)
+
+dc_resource(
+    "frontend",
+    resource_deps=["backend"],
+    links=[
+        link("http://localhost:3000", "Frontend"),
     ],
 )

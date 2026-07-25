@@ -31,18 +31,19 @@ services:
       - llm-eval-net
     restart: unless-stopped
 
-  # ── Frontend (Next.js) — wird aktiviert sobald das Frontend fertig ist ────
-  # frontend:
-  #   build:
-  #     context: ./frontend
-  #   ports:
-  #     - "3000:3000"
-  #   environment:
-  #     NEXT_PUBLIC_API_URL: http://localhost:8000
-  #   networks:
-  #     - llm-eval-net
-  #   depends_on:
-  #     - backend
+  # ── Frontend (Next.js) ───────────────────────────────────────────────────
+  frontend:
+    image: llm-eval-frontend  # expliziter Name — Tilt referenziert das Image hierüber
+    build:
+      context: ./frontend
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    networks:
+      - llm-eval-net
+    depends_on:
+      - backend
 
 networks:
   llm-eval-net:
