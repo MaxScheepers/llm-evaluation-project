@@ -9,6 +9,7 @@ services:
 
   # ── Backend (FastAPI) ─────────────────────────────────────────────────────
   backend:
+    image: llm-eval-backend  # expliziter Name — Tilt referenziert das Image hierüber
     build:
       context: ./backend   # Docker sucht hier nach dem Dockerfile
     ports:

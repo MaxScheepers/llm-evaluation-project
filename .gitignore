@@ -34,3 +34,7 @@ frontend/out/
 
 # Tilt
 .tilt_modules/
+
+# Personal notes (not for repo)
+LEARNING.md
+DOCS.md
