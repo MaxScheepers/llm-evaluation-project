@@ -8,6 +8,7 @@ Three methods:
 """
 
 import json
+import logging
 import os
 import re
 import asyncio
@@ -16,6 +17,8 @@ from typing import Any
 
 import numpy as np
 from sentence_transformers import SentenceTransformer
+
+log = logging.getLogger("scoring")
 
 
 # ---------------------------------------------------------------------------
@@ -123,7 +126,7 @@ async def llm_judge(question: str, reference: str, model_answer: str) -> float:
         ]
         return round(sum(scores) / len(scores), 3)
     except Exception as e:
-        print(f"[scoring] llm_judge failed ({e}), falling back to embedding similarity")
+        log.warning("llm_judge failed (%s), falling back to embedding similarity.", e)
         return embedding_similarity(reference, model_answer)
 
 

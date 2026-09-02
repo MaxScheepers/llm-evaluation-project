@@ -4,6 +4,7 @@ Each connector exposes a uniform async interface: generate(prompt) -> (text, lat
 """
 
 import asyncio
+import logging
 import os
 import time
 from abc import ABC, abstractmethod
@@ -13,6 +14,8 @@ import httpx
 from dotenv import load_dotenv
 
 load_dotenv()
+
+log = logging.getLogger("models")
 
 # ---------------------------------------------------------------------------
 # Pricing (USD per 1M tokens) — used for rough cost estimation on cloud models.
@@ -178,12 +181,12 @@ def build_default_models() -> list[BaseModel]:
         try:
             models.append(GeminiModel("gemini-1.5-flash"))
         except Exception as e:
-            print(f"[models] Skipping Gemini: {e}")
+            log.warning("Skipping Gemini: %s", e)
 
     if os.environ.get("GROQ_API_KEY"):
         try:
             models.append(GroqModel("llama-3.1-8b-instant"))
         except Exception as e:
-            print(f"[models] Skipping Groq: {e}")
+            log.warning("Skipping Groq: %s", e)
 
     return models

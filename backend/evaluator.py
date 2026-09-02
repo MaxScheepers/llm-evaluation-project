@@ -13,6 +13,7 @@ Flow:
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,8 @@ from scoring import score
 TASKS_PATH = Path(__file__).parent.parent / "data" / "tasks.json"
 REPETITIONS = 3        # number of times each task is run per model
 TASKS_PER_CATEGORY = 3  # max tasks per category per run (None = all)
+
+log = logging.getLogger("evaluator")
 
 
 def load_tasks() -> list[dict[str, Any]]:
@@ -78,13 +81,12 @@ async def _evaluate_single(
                 latency_ms=response.latency_ms,
                 cost_per_query=response.cost_usd,
             )
-            print(
-                f"  [{model.model_id}] task={task['id']} "
-                f"rep={run_index} score={correctness:.2f} "
-                f"latency={response.latency_ms:.0f}ms"
+            log.info(
+                "%-30s  task=%-15s  rep=%d  score=%.2f  latency=%dms",
+                model.model_id, task["id"], run_index, correctness, response.latency_ms,
             )
         except Exception as exc:
-            print(f"  [ERROR] model={model.model_id} task={task['id']} rep={run_index}: {exc}")
+            log.error("model=%s  task=%s  rep=%d — %s", model.model_id, task["id"], run_index, exc)
             # Insert a null result so the run remains consistent
             insert_result(
                 run_id=run_id,
@@ -125,7 +127,7 @@ async def run_evaluation(
     tasks = _limit_tasks(all_tasks, TASKS_PER_CATEGORY)
 
     run_id = create_run()
-    print(f"[evaluator] Starting run #{run_id} — {len(models)} models × {len(tasks)} tasks × {REPETITIONS} reps")
+    log.info("Run #%d started — %d models × %d tasks × %d reps", run_id, len(models), len(tasks), REPETITIONS)
 
     sem = asyncio.Semaphore(max_concurrent)
 
@@ -140,10 +142,10 @@ async def run_evaluation(
     try:
         await asyncio.gather(*coros)
         finish_run(run_id, "completed")
-        print(f"[evaluator] Run #{run_id} completed.")
+        log.info("Run #%d completed.", run_id)
     except Exception as exc:
         finish_run(run_id, "failed")
-        print(f"[evaluator] Run #{run_id} failed: {exc}")
+        log.error("Run #%d failed: %s", run_id, exc)
         raise
 
     return run_id
