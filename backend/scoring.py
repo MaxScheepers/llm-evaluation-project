@@ -89,15 +89,13 @@ async def llm_judge(question: str, reference: str, model_answer: str) -> float:
     completeness, and clarity (1–5 scale).
     Falls back to embedding_similarity if Gemini is unavailable.
     """
-    import google.generativeai as genai
+    from google import genai
 
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
-        # Fallback: use embedding similarity
         return embedding_similarity(reference, model_answer)
 
-    genai.configure(api_key=api_key)
-    judge_model = genai.GenerativeModel("gemini-1.5-flash")
+    client = genai.Client(api_key=api_key)
 
     prompt = _JUDGE_PROMPT.format(
         question=question,
@@ -107,7 +105,10 @@ async def llm_judge(question: str, reference: str, model_answer: str) -> float:
 
     try:
         loop = asyncio.get_running_loop()
-        response = await loop.run_in_executor(None, judge_model.generate_content, prompt)
+        response = await loop.run_in_executor(
+            None,
+            lambda: client.models.generate_content(model="gemini-1.5-flash", contents=prompt),
+        )
         raw = response.text.strip()
 
         # Strip markdown code fences if present

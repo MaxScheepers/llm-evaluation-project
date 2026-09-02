@@ -87,25 +87,25 @@ class GeminiModel(BaseModel):
     model_type = "cloud"
 
     def __init__(self, model_name: str = "gemini-1.5-flash"):
-        import google.generativeai as genai
+        from google import genai
         api_key = os.environ.get("GEMINI_API_KEY")
         if not api_key:
             raise EnvironmentError("GEMINI_API_KEY not set in environment")
-        genai.configure(api_key=api_key)
-        self._client = genai.GenerativeModel(model_name)
+        self._client = genai.Client(api_key=api_key)
         self.gemini_model_name = model_name
         self.model_id = f"gemini-{model_name}"
 
     async def generate(self, prompt: str) -> ModelResponse:
         start = time.perf_counter()
-        # google-generativeai is synchronous; run in executor for async compat
         loop = asyncio.get_running_loop()
-        response = await loop.run_in_executor(None, self._client.generate_content, prompt)
+        response = await loop.run_in_executor(
+            None,
+            lambda: self._client.models.generate_content(model=self.gemini_model_name, contents=prompt),
+        )
         latency_ms = (time.perf_counter() - start) * 1000
 
         text = response.text.strip() if response.text else ""
 
-        # Rough cost estimate from usage metadata (may not always be populated)
         cost = 0.0
         try:
             usage = response.usage_metadata
@@ -127,7 +127,7 @@ class GroqModel(BaseModel):
     provider = "groq"
     model_type = "cloud"
 
-    def __init__(self, model_name: str = "llama3-8b-8192"):
+    def __init__(self, model_name: str = "llama-3.1-8b-instant"):
         from groq import AsyncGroq
         api_key = os.environ.get("GROQ_API_KEY")
         if not api_key:
@@ -182,7 +182,7 @@ def build_default_models() -> list[BaseModel]:
 
     if os.environ.get("GROQ_API_KEY"):
         try:
-            models.append(GroqModel("llama3-8b-8192"))
+            models.append(GroqModel("llama-3.1-8b-instant"))
         except Exception as e:
             print(f"[models] Skipping Groq: {e}")
 

@@ -27,6 +27,7 @@ services:
       # Dadurch bleibt eval.db auf deinem Host erhalten, auch wenn
       # der Container neu gebaut oder gelöscht wird.
       - ./results:/app/results
+      - ./data:/data
     networks:
       - llm-eval-net
     restart: unless-stopped
