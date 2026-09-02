@@ -12,9 +12,8 @@ Install the following tools before you start. Versions shown are the ones this p
 
 | Tool | Install | Why |
 |------|---------|-----|
+| [Docker Desktop](https://www.docker.com/products/docker-desktop/) | Download from docker.com | Container runtime |
 | [Homebrew](https://brew.sh) | `/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"` | Package manager for everything else |
-| [Colima](https://github.com/abiosoft/colima) | `brew install colima` | Runs Docker on macOS without Docker Desktop |
-| [Docker CLI](https://docs.docker.com/engine/install/) | `brew install docker docker-compose` | Container runtime (Colima provides the engine) |
 | [Ollama](https://ollama.com) | `brew install ollama` | Runs local LLMs |
 | [Node.js 20+](https://nodejs.org) | `brew install node` | Required only if running the frontend outside Docker |
 
@@ -29,21 +28,17 @@ cd llm-evaluation-project
 
 ---
 
-### 2. Start Colima (Docker runtime)
+### 2. Start Docker Desktop
 
-Colima is a lightweight Docker runtime for macOS. You need to start it once per machine boot — it replaces Docker Desktop.
+Open the Docker Desktop app and wait until the status bar shows **"Engine running"**.
 
-```bash
-colima start
-```
-
-Verify Docker is working:
+Verify it's working:
 
 ```bash
 docker ps   # should return an empty table, no error
 ```
 
-> If you see `Cannot connect to the Docker daemon`, Colima is not running. Run `colima start` again.
+> If you see `Cannot connect to the Docker daemon`, Docker Desktop is not running — open the app first.
 
 ---
 
@@ -114,7 +109,6 @@ Open **http://localhost:3000** in your browser.
 After the first build, start the stack without `--build`. Docker reuses the cached image and starts in a few seconds:
 
 ```bash
-colima start          # if not already running
 ollama serve          # if not already running
 docker compose up
 ```
@@ -174,7 +168,7 @@ The Tiltfile syncs `backend/` into the container and restarts uvicorn on every s
 ### Troubleshooting
 
 **`Cannot connect to the Docker daemon`**
-Colima is not running. Run `colima start`.
+Docker Desktop is not running. Open the app and wait for "Engine running".
 
 **Backend starts but Ollama models show no results**
 Ollama is not running or models are not pulled. Run `ollama serve` and check `ollama list`.
