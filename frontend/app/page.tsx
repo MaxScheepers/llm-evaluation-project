@@ -36,6 +36,7 @@ export default function LeaderboardPage() {
           </p>
         </div>
         <RunButton
+          onRunStart={() => setIsRunning(true)}
           onRunComplete={() => {
             setIsRunning(false);
             fetchLeaderboard();

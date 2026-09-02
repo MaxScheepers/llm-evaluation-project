@@ -74,70 +74,70 @@
     "category": "reasoning",
     "prompt": "A train departs at 8:15 AM and travels for 2 hours and 45 minutes. What time does it arrive?",
     "reference_answer": "11:00 AM",
-    "scoring_method": "exact_match"
+    "scoring_method": "llm_judge"
   },
   {
     "id": "reasoning_002",
     "category": "reasoning",
     "prompt": "If a store sells apples for $0.75 each and a customer buys 8 apples and pays with a $10 bill, how much change do they receive?",
     "reference_answer": "$4.00",
-    "scoring_method": "exact_match"
+    "scoring_method": "llm_judge"
   },
   {
     "id": "reasoning_003",
     "category": "reasoning",
     "prompt": "A rectangle has a length of 12 cm and a width of 5 cm. What is its area in square centimeters?",
     "reference_answer": "60",
-    "scoring_method": "exact_match"
+    "scoring_method": "llm_judge"
   },
   {
     "id": "reasoning_004",
     "category": "reasoning",
     "prompt": "There are 5 red balls and 3 blue balls in a bag. If you pick one ball at random, what is the probability of picking a red ball? Express as a fraction.",
     "reference_answer": "5/8",
-    "scoring_method": "exact_match"
+    "scoring_method": "llm_judge"
   },
   {
     "id": "reasoning_005",
     "category": "reasoning",
     "prompt": "Alice is twice as old as Bob. Bob is 15 years old. In 5 years, how old will Alice be?",
     "reference_answer": "35",
-    "scoring_method": "exact_match"
+    "scoring_method": "llm_judge"
   },
   {
     "id": "reasoning_006",
     "category": "reasoning",
     "prompt": "A car travels at 60 km/h. How many kilometers does it cover in 2.5 hours?",
     "reference_answer": "150",
-    "scoring_method": "exact_match"
+    "scoring_method": "llm_judge"
   },
   {
     "id": "reasoning_007",
     "category": "reasoning",
     "prompt": "What is 15% of 240?",
     "reference_answer": "36",
-    "scoring_method": "exact_match"
+    "scoring_method": "llm_judge"
   },
   {
     "id": "reasoning_008",
     "category": "reasoning",
     "prompt": "A pizza is cut into 8 equal slices. If 3 people each eat 2 slices, how many slices remain?",
     "reference_answer": "2",
-    "scoring_method": "exact_match"
+    "scoring_method": "llm_judge"
   },
   {
     "id": "reasoning_009",
     "category": "reasoning",
     "prompt": "If it takes 5 machines 5 minutes to make 5 widgets, how many minutes does it take 100 machines to make 100 widgets?",
     "reference_answer": "5",
-    "scoring_method": "exact_match"
+    "scoring_method": "llm_judge"
   },
   {
     "id": "reasoning_010",
     "category": "reasoning",
     "prompt": "A ladder 10 meters long leans against a wall. The base of the ladder is 6 meters from the wall. How high up the wall does the ladder reach?",
     "reference_answer": "8",
-    "scoring_method": "exact_match"
+    "scoring_method": "llm_judge"
   },
   {
     "id": "code_001",

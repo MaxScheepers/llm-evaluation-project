@@ -4,10 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, Run } from "@/lib/api";
 
 interface Props {
+  onRunStart: () => void;
   onRunComplete: () => void;
 }
 
-export default function RunButton({ onRunComplete }: Props) {
+export default function RunButton({ onRunStart, onRunComplete }: Props) {
   const [isRunning, setIsRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -45,6 +46,7 @@ export default function RunButton({ onRunComplete }: Props) {
       const res = await api.triggerRun();
       if (res.status === 202) {
         setIsRunning(true);
+        onRunStart();
         startPolling();
       } else if (res.status === 409) {
         setError("A run is already in progress.");
