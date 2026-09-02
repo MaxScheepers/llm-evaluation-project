@@ -36,7 +36,7 @@ restart:
 
 # Follow backend logs directly in terminal (open in a second terminal alongside just start)
 logs:
-    docker logs -f llm-eval-backend
+    docker compose logs -f backend
 
 # Run frontend locally with hot-reload (backend must be running via `just up`)
 frontend:
