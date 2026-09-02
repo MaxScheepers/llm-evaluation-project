@@ -120,6 +120,15 @@ def finish_run(run_id: int, status: str = "completed") -> None:
         )
 
 
+def fail_stale_runs() -> int:
+    """Mark any runs still in 'running' state as 'failed'. Returns number of runs cleaned up."""
+    with get_connection() as conn:
+        cur = conn.execute(
+            "UPDATE runs SET finished_at = datetime('now'), status = 'failed' WHERE status = 'running'"
+        )
+        return cur.rowcount
+
+
 # ---------------------------------------------------------------------------
 # Result helpers
 # ---------------------------------------------------------------------------

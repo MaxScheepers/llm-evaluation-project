@@ -32,6 +32,9 @@ log = logging.getLogger("api")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
+    cleaned = db.fail_stale_runs()
+    if cleaned:
+        log.warning("%d stale run(s) from previous session marked as failed.", cleaned)
     log.info("Database initialised. API ready.")
     yield
 
