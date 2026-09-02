@@ -29,12 +29,26 @@ from models import BaseModel, build_default_models
 from scoring import score
 
 TASKS_PATH = Path(__file__).parent.parent / "data" / "tasks.json"
-REPETITIONS = 3  # number of times each task is run per model
+REPETITIONS = 3        # number of times each task is run per model
+TASKS_PER_CATEGORY = 3  # max tasks per category per run (None = all)
 
 
 def load_tasks() -> list[dict[str, Any]]:
     with open(TASKS_PATH, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+def _limit_tasks(tasks: list[dict[str, Any]], n: int | None) -> list[dict[str, Any]]:
+    if n is None:
+        return tasks
+    seen: dict[str, int] = {}
+    result = []
+    for t in tasks:
+        cat = t["category"]
+        if seen.get(cat, 0) < n:
+            result.append(t)
+            seen[cat] = seen.get(cat, 0) + 1
+    return result
 
 
 async def _evaluate_single(
@@ -104,10 +118,11 @@ async def run_evaluation(
     for m in models:
         upsert_model(m.model_id, m.model_id, m.provider, m.model_type)
 
-    # Load and sync tasks
+    # Load and sync tasks (all tasks go into DB; run uses limited subset)
     raw_tasks = load_tasks()
     upsert_tasks(raw_tasks)
-    tasks = get_all_tasks()
+    all_tasks = get_all_tasks()
+    tasks = _limit_tasks(all_tasks, TASKS_PER_CATEGORY)
 
     run_id = create_run()
     print(f"[evaluator] Starting run #{run_id} — {len(models)} models × {len(tasks)} tasks × {REPETITIONS} reps")
