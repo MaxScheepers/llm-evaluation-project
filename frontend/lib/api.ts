@@ -43,6 +43,9 @@ export const api = {
   triggerRun: (): Promise<Response> =>
     fetch(`${BASE}/run`, { method: "POST" }),
 
+  cancelRun: (): Promise<Response> =>
+    fetch(`${BASE}/run/cancel`, { method: "POST" }),
+
   runs: (): Promise<Run[]> =>
     fetch(`${BASE}/runs`).then((r) => r.json()),
 };

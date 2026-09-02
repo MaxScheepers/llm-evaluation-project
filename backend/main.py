@@ -5,16 +5,18 @@ Endpoints:
   GET  /models              — list registered models
   GET  /tasks               — list all tasks
   POST /run                 — trigger a full evaluation run (async background task)
+  POST /run/cancel          — cancel the currently running evaluation
   GET  /results             — aggregated leaderboard
   GET  /results/{model_id}  — detailed results for one model
   GET  /runs                — list all evaluation runs with status
 """
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 import database as db
@@ -54,6 +56,7 @@ app.add_middleware(
 )
 
 _active_run_id: int | None = None
+_active_task: asyncio.Task | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -61,15 +64,20 @@ _active_run_id: int | None = None
 # ---------------------------------------------------------------------------
 
 async def _run_evaluation_bg() -> None:
-    global _active_run_id
+    global _active_run_id, _active_task
     models = build_default_models()
-    _active_run_id = -1
     try:
         run_id = await run_evaluation(models=models)
         _active_run_id = run_id
+    except asyncio.CancelledError:
+        log.warning("Evaluation run cancelled by user.")
+        db.fail_stale_runs()
+        _active_run_id = None
     except Exception as exc:
         log.error("Background evaluation failed: %s", exc)
         _active_run_id = None
+    finally:
+        _active_task = None
 
 
 # ---------------------------------------------------------------------------
@@ -87,16 +95,27 @@ async def list_tasks() -> list[dict[str, Any]]:
 
 
 @app.post("/run", status_code=202)
-async def trigger_run(background_tasks: BackgroundTasks) -> dict[str, str]:
-    global _active_run_id
-    if _active_run_id == -1:
+async def trigger_run() -> dict[str, str]:
+    global _active_run_id, _active_task
+    if _active_task is not None and not _active_task.done():
         log.warning("Run triggered but one is already in progress — rejected.")
         raise HTTPException(status_code=409, detail="An evaluation run is already in progress.")
 
     log.info("Evaluation run triggered by user.")
-    background_tasks.add_task(_run_evaluation_bg)
     _active_run_id = -1
+    _active_task = asyncio.create_task(_run_evaluation_bg())
     return {"status": "started", "message": "Evaluation run triggered. Poll /runs for progress."}
+
+
+@app.post("/run/cancel", status_code=200)
+async def cancel_run() -> dict[str, str]:
+    global _active_task
+    if _active_task is None or _active_task.done():
+        raise HTTPException(status_code=409, detail="No evaluation run is currently in progress.")
+
+    log.info("Cancellation requested by user.")
+    _active_task.cancel()
+    return {"status": "cancelled", "message": "Evaluation run is being cancelled."}
 
 
 @app.get("/results", response_model=list[dict[str, Any]])
