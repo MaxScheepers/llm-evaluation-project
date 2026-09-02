@@ -88,10 +88,10 @@ Each model is 4–5 GB. This only needs to happen once — they are cached on di
 The first build is slow because `sentence-transformers` pulls PyTorch (~800 MB) and the `all-MiniLM-L6-v2` embedding model (~90 MB) into the image.
 
 ```bash
-docker compose up --build
+just build
 ```
 
-You only need `--build` when `backend/requirements.txt` changes. For all subsequent starts, see step 6.
+You only need to rebuild when `backend/requirements.txt` changes. For all subsequent starts, see step 6.
 
 Once the build is done you should see:
 
@@ -106,18 +106,37 @@ Open **http://localhost:3000** in your browser.
 
 ### 6. Day-to-day: start without rebuilding
 
-After the first build, start the stack without `--build`. Docker reuses the cached image and starts in a few seconds:
+After the first build, start the full stack with live-reload:
 
 ```bash
-ollama serve          # if not already running
-docker compose up
+just start
 ```
 
-Stop the stack with `Ctrl+C`, or in the background:
+This automatically starts Ollama and launches Tilt with both backend and frontend. Logs appear in http://localhost:10350 or in a second terminal:
 
 ```bash
-docker compose down
+just logs
 ```
+
+Stop with `Ctrl+C`.
+
+---
+
+### Just commands
+
+Install `just` first: `brew install just`
+
+| Command | What it does |
+|---------|-------------|
+| `just start` | Start full stack with Tilt (live-reload, default dev workflow) |
+| `just up` | Start stack in background (detached mode) |
+| `just stop` | Stop the stack |
+| `just build` | Rebuild images (use after `requirements.txt` changes) |
+| `just rebuild` | Force rebuild from scratch without Docker cache |
+| `just restart` | Restart backend only |
+| `just logs` | Follow backend logs in this terminal |
+| `just frontend` | Run Next.js dev server locally with hot-reload (backend must be running) |
+| `just ps` | Show running containers |
 
 ---
 
@@ -141,16 +160,9 @@ API docs (Swagger): **http://localhost:8000/docs**
 
 ---
 
-### 8. Live-reload with Tilt (optional)
+### 8. Live-reload with Tilt (built into `just start`)
 
-[Tilt](https://tilt.dev) watches for file changes and automatically syncs them into the running container — no rebuild needed for Python code changes.
-
-```bash
-brew install tilt
-tilt up
-```
-
-The Tiltfile syncs `backend/` into the container and restarts uvicorn on every save. Use this instead of `docker compose up` when actively working on the backend.
+[Tilt](https://tilt.dev) watches for file changes and automatically syncs them into the running container — no rebuild needed for Python code changes. This is already integrated into `just start` — just run it and Tilt will launch automatically. View the web UI at http://localhost:10350.
 
 ---
 
