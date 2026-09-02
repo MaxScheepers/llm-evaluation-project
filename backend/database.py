@@ -129,6 +129,12 @@ def fail_stale_runs() -> int:
         return cur.rowcount
 
 
+def reset_results() -> None:
+    """Delete all results and runs from the database."""
+    with get_connection() as conn:
+        conn.executescript("DELETE FROM results; DELETE FROM runs;")
+
+
 # ---------------------------------------------------------------------------
 # Result helpers
 # ---------------------------------------------------------------------------

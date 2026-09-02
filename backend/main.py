@@ -118,6 +118,16 @@ async def cancel_run() -> dict[str, str]:
     return {"status": "cancelled", "message": "Evaluation run is being cancelled."}
 
 
+@app.delete("/results", status_code=200)
+async def reset_results() -> dict[str, str]:
+    global _active_task
+    if _active_task is not None and not _active_task.done():
+        raise HTTPException(status_code=409, detail="Cannot reset while a run is in progress.")
+    log.info("Leaderboard reset by user.")
+    db.reset_results()
+    return {"status": "ok", "message": "All results cleared."}
+
+
 @app.get("/results", response_model=list[dict[str, Any]])
 async def get_leaderboard() -> list[dict[str, Any]]:
     return db.get_leaderboard()

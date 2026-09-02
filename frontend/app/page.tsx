@@ -26,6 +26,11 @@ export default function LeaderboardPage() {
     fetchLeaderboard();
   }, [fetchLeaderboard]);
 
+  const handleReset = async () => {
+    await api.resetResults();
+    setData([]);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -49,7 +54,7 @@ export default function LeaderboardPage() {
       ) : (
         <>
           {data.length > 0 && <LeaderboardChart data={data} />}
-          <LeaderboardTable data={data} isRunning={isRunning} />
+          <LeaderboardTable data={data} isRunning={isRunning} onReset={handleReset} />
         </>
       )}
     </div>

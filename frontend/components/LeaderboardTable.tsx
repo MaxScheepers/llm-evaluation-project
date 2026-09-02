@@ -6,15 +6,27 @@ import { ModelRow } from "@/lib/api";
 interface Props {
   data: ModelRow[];
   isRunning: boolean;
+  onReset: () => void;
 }
 
 function fmt(n: number, decimals = 2) {
   return n.toFixed(decimals);
 }
 
-export default function LeaderboardTable({ data, isRunning }: Props) {
+export default function LeaderboardTable({ data, isRunning, onReset }: Props) {
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 overflow-hidden">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-gray-800">
+        <span className="text-xs uppercase tracking-wider text-gray-400">Results</span>
+        {data.length > 0 && !isRunning && (
+          <button
+            onClick={onReset}
+            className="text-xs text-gray-500 hover:text-red-400 transition-colors"
+          >
+            Reset
+          </button>
+        )}
+      </div>
       {isRunning && (
         <div className="bg-indigo-900/40 border-b border-indigo-700 px-4 py-2 text-sm text-indigo-300">
           Evaluation running — results will refresh automatically when complete.

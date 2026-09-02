@@ -46,6 +46,9 @@ export const api = {
   cancelRun: (): Promise<Response> =>
     fetch(`${BASE}/run/cancel`, { method: "POST" }),
 
+  resetResults: (): Promise<Response> =>
+    fetch(`${BASE}/results`, { method: "DELETE" }),
+
   runs: (): Promise<Run[]> =>
     fetch(`${BASE}/runs`).then((r) => r.json()),
 };
