@@ -23,8 +23,8 @@ Install the following tools before you start. Versions shown are the ones this p
 ### 1. Clone the repo
 
 ```bash
-git clone <your-repo-url>
-cd LLM_Evaluation
+git clone git@github.com:MaxScheepers/llm-evaluation-project.git
+cd llm-evaluation-project
 ```
 
 ---
