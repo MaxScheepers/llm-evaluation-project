@@ -6,6 +6,9 @@ FROM python:3.11-slim
 # Alle folgenden Befehle laufen in /app innerhalb des Containers.
 WORKDIR /app
 
+# Disable Python output buffering so logs appear immediately in Docker/Tilt
+ENV PYTHONUNBUFFERED=1
+
 # ── Stage 2: Dependencies installieren ─────────────────────────────────────
 # WICHTIG: requirements.txt wird SEPARAT und VOR dem Source-Code kopiert.
 # Docker baut Images in Layers. Solange sich requirements.txt nicht ändert,
