@@ -6,12 +6,12 @@
 default:
     @just --list
 
-# Start the full stack (backend + frontend)
+# Start the full stack with live-reload (Tilt)
 start:
     @echo "Starting Ollama..."
     @ollama serve &>/dev/null & sleep 1 || true
-    @echo "Starting Docker stack..."
-    docker compose up
+    @echo "Starting stack with Tilt..."
+    tilt up
 
 # Start in background (detached)
 up:
