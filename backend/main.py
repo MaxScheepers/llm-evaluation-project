@@ -18,6 +18,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
 
 import database as db
 from evaluator import run_evaluation
@@ -59,15 +60,24 @@ _active_run_id: int | None = None
 _active_task: asyncio.Task | None = None
 
 
+class RunConfig(BaseModel):
+    repetitions: int = Field(default=1, ge=1, le=3)
+    tasks_per_category: int = Field(default=3, ge=1, le=10)
+
+
 # ---------------------------------------------------------------------------
 # Background worker
 # ---------------------------------------------------------------------------
 
-async def _run_evaluation_bg() -> None:
+async def _run_evaluation_bg(config: RunConfig) -> None:
     global _active_run_id, _active_task
     models = build_default_models()
     try:
-        run_id = await run_evaluation(models=models)
+        run_id = await run_evaluation(
+            models=models,
+            repetitions=config.repetitions,
+            tasks_per_category=config.tasks_per_category,
+        )
         _active_run_id = run_id
     except asyncio.CancelledError:
         log.warning("Evaluation run cancelled by user.")
@@ -95,15 +105,15 @@ async def list_tasks() -> list[dict[str, Any]]:
 
 
 @app.post("/run", status_code=202)
-async def trigger_run() -> dict[str, str]:
+async def trigger_run(config: RunConfig = RunConfig()) -> dict[str, str]:
     global _active_run_id, _active_task
     if _active_task is not None and not _active_task.done():
         log.warning("Run triggered but one is already in progress — rejected.")
         raise HTTPException(status_code=409, detail="An evaluation run is already in progress.")
 
-    log.info("Evaluation run triggered by user.")
+    log.info("Evaluation run triggered — reps=%d tasks_per_cat=%d", config.repetitions, config.tasks_per_category)
     _active_run_id = -1
-    _active_task = asyncio.create_task(_run_evaluation_bg())
+    _active_task = asyncio.create_task(_run_evaluation_bg(config))
     return {"status": "started", "message": "Evaluation run triggered. Poll /runs for progress."}
 
 

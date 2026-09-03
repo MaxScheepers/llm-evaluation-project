@@ -33,6 +33,11 @@ export interface Run {
   finished_at: string | null;
 }
 
+export interface RunConfig {
+  repetitions: number;
+  tasks_per_category: number;
+}
+
 export const api = {
   leaderboard: (): Promise<ModelRow[]> =>
     fetch(`${BASE}/results`).then((r) => r.json()),
@@ -40,8 +45,12 @@ export const api = {
   modelDetail: (id: string): Promise<ModelDetail> =>
     fetch(`${BASE}/results/${encodeURIComponent(id)}`).then((r) => r.json()),
 
-  triggerRun: (): Promise<Response> =>
-    fetch(`${BASE}/run`, { method: "POST" }),
+  triggerRun: (config: RunConfig): Promise<Response> =>
+    fetch(`${BASE}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(config),
+    }),
 
   cancelRun: (): Promise<Response> =>
     fetch(`${BASE}/run/cancel`, { method: "POST" }),

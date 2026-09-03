@@ -103,13 +103,17 @@ async def _evaluate_single(
 async def run_evaluation(
     models: list[BaseModel] | None = None,
     max_concurrent: int = 4,
+    repetitions: int = REPETITIONS,
+    tasks_per_category: int | None = TASKS_PER_CATEGORY,
 ) -> int:
     """
     Run a full evaluation. Returns the run_id of the completed run.
 
     Args:
-        models:          Override the default model list (useful for testing).
-        max_concurrent:  Maximum simultaneous model API calls.
+        models:               Override the default model list (useful for testing).
+        max_concurrent:       Maximum simultaneous model API calls.
+        repetitions:          How many times each task is run per model.
+        tasks_per_category:   Max tasks per category (None = all).
     """
     init_db()
 
@@ -124,10 +128,10 @@ async def run_evaluation(
     raw_tasks = load_tasks()
     upsert_tasks(raw_tasks)
     all_tasks = get_all_tasks()
-    tasks = _limit_tasks(all_tasks, TASKS_PER_CATEGORY)
+    tasks = _limit_tasks(all_tasks, tasks_per_category)
 
     run_id = create_run()
-    log.info("Run #%d started — %d models × %d tasks × %d reps", run_id, len(models), len(tasks), REPETITIONS)
+    log.info("Run #%d started — %d models × %d tasks × %d reps", run_id, len(models), len(tasks), repetitions)
 
     sem = asyncio.Semaphore(max_concurrent)
 
@@ -136,7 +140,7 @@ async def run_evaluation(
         _evaluate_single(model, task, run_id, rep, sem)
         for model in models
         for task in tasks
-        for rep in range(REPETITIONS)
+        for rep in range(repetitions)
     ]
 
     try:
