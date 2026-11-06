@@ -6,10 +6,11 @@
 default:
     @just --list
 
-# Start the full stack with live-reload (Tilt)
+# Start the full stack with live-reload (Tilt). Starts Docker Desktop and Ollama if needed.
 start:
-    @echo "Starting Ollama..."
-    @ollama serve &>/dev/null & sleep 1 || true
+    @if ! docker info >/dev/null 2>&1; then echo "Starting Docker Desktop..."; open -a Docker; for i in $(seq 60); do docker info >/dev/null 2>&1 && break; sleep 2; done; fi
+    @docker info >/dev/null 2>&1 || (echo "Docker not reachable after 120s. Check Docker Desktop." && exit 1)
+    @if ! curl -s -o /dev/null http://localhost:11434; then echo "Starting Ollama..."; ollama serve >/dev/null 2>&1 & sleep 2; fi
     @echo "Starting stack with Tilt..."
     tilt up
 
