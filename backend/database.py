@@ -7,7 +7,9 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-DB_PATH = Path(__file__).parent.parent / "results" / "eval.db"
+# In the container __file__ is /app/database.py, so this resolves to /app/results/eval.db,
+# which matches the compose volume ./results:/app/results.
+DB_PATH = Path(__file__).parent / "results" / "eval.db"
 
 
 def get_connection() -> sqlite3.Connection:
