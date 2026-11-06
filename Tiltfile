@@ -25,12 +25,12 @@ docker_build(
     #   - Quelle: "./backend"  (dein lokaler Ordner)
     #   - Ziel:   "/app"       (WORKDIR im Container, aus dem Dockerfile)
     #
-    # run() führt danach einen Befehl im Container aus.
-    # Hier: uvicorn neu starten damit die Änderungen aktiv werden.
+    # restart_container() startet den Container nach dem Sync neu, damit uvicorn
+    # die Änderungen lädt. pkill ist im python:3.11-slim-Image nicht vorhanden.
     #
     live_update=[
         sync("./backend", "/app"),
-        run("pkill -HUP -f uvicorn || true"),
+        restart_container(),
     ],
 
     # ignore: Diese Dateien/Ordner werden von Tilt komplett ignoriert.
