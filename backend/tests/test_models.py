@@ -25,8 +25,9 @@ def test_groq_key_adds_groq_model(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
     result = models.build_default_models()
     ids = [m.model_id for m in result]
-    assert len(result) == 4
-    assert "groq-llama-3.1-8b-instant" in ids
+    assert len(result) == 5
+    assert "groq-qwen-qwen3.8-27b" in ids
+    assert "groq-allam-2-7b" in ids
 
 
 def test_groq_constructor_failure_skips_groq_without_raising(monkeypatch):

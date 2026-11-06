@@ -133,10 +133,12 @@ def build_default_models() -> list[BaseModel]:
         models.append(OllamaModel(ollama_name))
 
     # Cloud models (skip if key missing)
+    # Groq test models. Verify IDs against the /models endpoint: Groq retires models.
     if os.environ.get("GROQ_API_KEY"):
-        try:
-            models.append(GroqModel("llama-3.1-8b-instant"))
-        except Exception as e:
-            log.warning("Skipping Groq: %s", e)
+        for groq_name in ["qwen/qwen3.8-27b", "allam-2-7b"]:
+            try:
+                models.append(GroqModel(groq_name))
+            except Exception as e:
+                log.warning("Skipping Groq model %s: %s", groq_name, e)
 
     return models

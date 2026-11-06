@@ -73,7 +73,7 @@ def embedding_similarity(reference: str, model_answer: str) -> float:
 
 # Groq model used as judge. Must NOT be one of the models under test.
 # Test list: ollama llama3.1:8b, mistral:7b, qwen2.5:7b; groq llama-3.1-8b-instant (+ any added Groq models).
-JUDGE_MODEL = "llama-3.3-70b-versatile"
+JUDGE_MODEL = "openai/gpt-oss-120b"
 
 # Prompt lives in prompts/judge_prompt.txt. Path is relative to this file, so it
 # resolves the same locally and inside the Docker image (COPY . . in backend/Dockerfile).
