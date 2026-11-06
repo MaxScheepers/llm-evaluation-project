@@ -119,6 +119,8 @@ async def llm_judge(question: str, reference: str, model_answer: str) -> float:
             float(data.get("completeness", 3)),
             float(data.get("clarity", 3)),
         ]
+        # Clamp each criterion to the 1–5 scale. The LLM may return out-of-range values.
+        scores = [min(5.0, max(1.0, s)) for s in scores]
         return round(sum(scores) / len(scores), 3)
     except Exception as e:
         log.warning("llm_judge failed (%s), falling back to embedding similarity.", e)
