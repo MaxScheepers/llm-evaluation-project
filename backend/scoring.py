@@ -75,18 +75,47 @@ def embedding_similarity(reference: str, model_answer: str) -> float:
 JUDGE_MODEL = "llama-3.3-70b-versatile"
 
 _JUDGE_PROMPT = """\
-You are an objective evaluator. Given a question, a reference answer, and a model's answer, \
-rate the model's answer on a scale of 1–5 for each criterion:
-- Correctness (is it factually right?)
-- Completeness (does it cover all aspects?)
-- Clarity (is it well-expressed?)
+You are a strict, objective evaluator grading a model's answer against a reference answer.
 
+Rate the model answer on three criteria, each an integer from 1 to 5.
+
+## Criteria
+
+### Correctness: Are the facts right?
+- 5: All facts match the reference. No factual errors. Nothing invented.
+- 4: Core facts match. One minor detail is imprecise or missing.
+- 3: Main idea is right, but at least one notable factual error or unsupported claim.
+- 2: Mostly wrong or contradicts the reference in key points. Only a small part is correct.
+- 1: Completely wrong, irrelevant, or refuses without answering.
+
+### Completeness: Does it cover everything the reference requires?
+- 5: Covers every required point in the reference. Nothing essential is missing.
+- 4: Covers almost all required points. One minor point is missing.
+- 3: Covers about half of the required points.
+- 2: Covers only a small part of the required points.
+- 1: Covers none of the required points.
+
+### Clarity: Is it understandable and well-structured?
+- 5: Concise, well-structured, easy to follow. No unnecessary text. Format fits the question.
+- 4: Clear. Minor padding or slightly awkward wording.
+- 3: Understandable, but disorganized, overly long, or repetitive.
+- 2: Hard to follow. Contradicts itself or buries the answer.
+- 1: Incoherent or unreadable.
+
+## Rules
+- Judge only against the reference answer and the question. Do not reward length or confidence on its own.
+- A correct answer that is longer than needed is not a 5 for clarity.
+- If the model answer contains a claim the reference does not support, lower correctness, even if the claim sounds plausible.
+- Do not give 5 unless the answer is fully correct and complete. Use 5 only for an answer you would accept without any edit.
+
+## Input
 Question: {question}
 Reference Answer: {reference}
 Model Answer: {model_answer}
 
-Respond ONLY in valid JSON with no additional text:
-{{"correctness": <int 1-5>, "completeness": <int 1-5>, "clarity": <int 1-5>, "reasoning": "<string>"}}
+## Output
+Respond ONLY with valid JSON, no other text:
+{{"correctness": <int 1-5>, "completeness": <int 1-5>, "clarity": <int 1-5>, "reasoning": "<one or two sentences>"}}
 """
 
 
