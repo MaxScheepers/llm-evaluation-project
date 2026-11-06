@@ -53,14 +53,12 @@ cp .env.example .env
 Open `.env` and add your keys:
 
 ```
-GEMINI_API_KEY=your_key_here
 GROQ_API_KEY=your_key_here
 ```
 
-Both keys are optional. The evaluator skips a provider if its key is missing. If `GEMINI_API_KEY` is not set, the `llm_judge` scoring method falls back to embedding similarity automatically.
+The key is optional. The evaluator skips Groq models if it is missing. If `GROQ_API_KEY` is not set, the `llm_judge` scoring method falls back to embedding similarity automatically.
 
-Get free keys at:
-- Gemini: [aistudio.google.com](https://aistudio.google.com/app/apikey)
+Get a free key at:
 - Groq: [console.groq.com](https://console.groq.com/keys)
 
 ---
@@ -79,7 +77,7 @@ ollama pull qwen2.5:7b
 
 Each model is 4–5 GB. This only needs to happen once — they are cached on disk after the first pull.
 
-> If you skip this step the evaluator simply logs a warning and skips the Ollama models. Cloud models (Gemini, Groq) still work.
+> If you skip this step the evaluator simply logs a warning and skips the Ollama models. Cloud models (Groq) still work.
 
 ---
 
@@ -185,7 +183,7 @@ Docker Desktop is not running. Open the app and wait for "Engine running".
 **Backend starts but Ollama models show no results**
 Ollama is not running or models are not pulled. Run `ollama serve` and check `ollama list`.
 
-**`GEMINI_API_KEY not set` in backend logs**
+**`GROQ_API_KEY not set` in backend logs**
 The `.env` file is missing or the key is empty. Check step 3.
 
 **Port 8000 or 3000 already in use**

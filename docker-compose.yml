@@ -15,7 +15,7 @@ services:
     ports:
       - "8000:8000"        # host:container — localhost:8000 → Container:8000
     env_file:
-      - path: .env         # Lädt GEMINI_API_KEY, GROQ_API_KEY aus deiner .env
+      - path: .env         # Lädt GROQ_API_KEY aus deiner .env
         required: false    # Kein Fehler wenn .env noch nicht existiert (z.B. nach Clone)
     environment:
       # host.docker.internal ist ein von Docker auf Mac/Windows automatisch

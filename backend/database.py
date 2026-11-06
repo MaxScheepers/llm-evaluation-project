@@ -25,7 +25,7 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS models (
                 id          TEXT PRIMARY KEY,
                 name        TEXT NOT NULL,
-                provider    TEXT NOT NULL,  -- 'ollama' | 'gemini' | 'groq'
+                provider    TEXT NOT NULL,  -- 'ollama' | 'groq'
                 type        TEXT NOT NULL,  -- 'local' | 'cloud'
                 created_at  TEXT DEFAULT (datetime('now'))
             );

@@ -1,5 +1,5 @@
 """
-Model connectors for Ollama (local), Google Gemini, and Groq.
+Model connectors for Ollama (local) and Groq.
 Each connector exposes a uniform async interface: generate(prompt) -> (text, latency_ms, cost).
 """
 
@@ -27,9 +27,6 @@ _GROQ_PRICING: dict[str, dict[str, float]] = {
     "mixtral-8x7b-32768":    {"input": 0.24,  "output": 0.24},
     "gemma2-9b-it":          {"input": 0.20,  "output": 0.20},
 }
-# Gemini 1.5 Flash free tier → effectively $0 within quota
-_GEMINI_INPUT_COST_PER_M  = 0.075
-_GEMINI_OUTPUT_COST_PER_M = 0.30
 
 
 @dataclass
@@ -79,47 +76,6 @@ class OllamaModel(BaseModel):
             cost_usd=0.0,
             model_id=self.model_id,
         )
-
-
-# ---------------------------------------------------------------------------
-# Google Gemini
-# ---------------------------------------------------------------------------
-
-class GeminiModel(BaseModel):
-    provider = "gemini"
-    model_type = "cloud"
-
-    def __init__(self, model_name: str = "gemini-1.5-flash"):
-        from google import genai
-        api_key = os.environ.get("GEMINI_API_KEY")
-        if not api_key:
-            raise EnvironmentError("GEMINI_API_KEY not set in environment")
-        self._client = genai.Client(api_key=api_key)
-        self.gemini_model_name = model_name
-        self.model_id = f"gemini-{model_name}"
-
-    async def generate(self, prompt: str) -> ModelResponse:
-        start = time.perf_counter()
-        loop = asyncio.get_running_loop()
-        response = await loop.run_in_executor(
-            None,
-            lambda: self._client.models.generate_content(model=self.gemini_model_name, contents=prompt),
-        )
-        latency_ms = (time.perf_counter() - start) * 1000
-
-        text = response.text.strip() if response.text else ""
-
-        cost = 0.0
-        try:
-            usage = response.usage_metadata
-            cost = (
-                usage.prompt_token_count * _GEMINI_INPUT_COST_PER_M / 1_000_000
-                + usage.candidates_token_count * _GEMINI_OUTPUT_COST_PER_M / 1_000_000
-            )
-        except Exception:
-            pass
-
-        return ModelResponse(text=text, latency_ms=latency_ms, cost_usd=cost, model_id=self.model_id)
 
 
 # ---------------------------------------------------------------------------
@@ -177,12 +133,6 @@ def build_default_models() -> list[BaseModel]:
         models.append(OllamaModel(ollama_name))
 
     # Cloud models (skip if key missing)
-    if os.environ.get("GEMINI_API_KEY"):
-        try:
-            models.append(GeminiModel("gemini-1.5-flash"))
-        except Exception as e:
-            log.warning("Skipping Gemini: %s", e)
-
     if os.environ.get("GROQ_API_KEY"):
         try:
             models.append(GroqModel("llama-3.1-8b-instant"))

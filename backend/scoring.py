@@ -4,7 +4,7 @@ Scoring methods for evaluating model answers against reference answers.
 Three methods:
   - exact_match:          normalise + substring check → 0 or 5
   - embedding_similarity: cosine similarity via sentence-transformers → 0–5
-  - llm_judge:            Gemini rates correctness/completeness/clarity → avg 1–5
+  - llm_judge:            Groq LLM rates correctness/completeness/clarity → avg 1–5
 """
 
 import json
@@ -67,8 +67,12 @@ def embedding_similarity(reference: str, model_answer: str) -> float:
 
 
 # ---------------------------------------------------------------------------
-# LLM-as-judge (Gemini)
+# LLM-as-judge (Groq)
 # ---------------------------------------------------------------------------
+
+# Groq model used as judge. Must NOT be one of the models under test.
+# Test list: ollama llama3.1:8b, mistral:7b, qwen2.5:7b; groq llama-3.1-8b-instant (+ any added Groq models).
+JUDGE_MODEL = "llama-3.3-70b-versatile"
 
 _JUDGE_PROMPT = """\
 You are an objective evaluator. Given a question, a reference answer, and a model's answer, \
@@ -88,17 +92,17 @@ Respond ONLY in valid JSON with no additional text:
 
 async def llm_judge(question: str, reference: str, model_answer: str) -> float:
     """
-    Use Gemini to score the answer. Returns the average of correctness,
+    Use a Groq LLM to score the answer. Returns the average of correctness,
     completeness, and clarity (1–5 scale).
-    Falls back to embedding_similarity if Gemini is unavailable.
+    Falls back to embedding_similarity if GROQ_API_KEY is unset or the call fails.
     """
-    from google import genai
+    from groq import AsyncGroq
 
-    api_key = os.environ.get("GEMINI_API_KEY")
+    api_key = os.environ.get("GROQ_API_KEY")
     if not api_key:
         return embedding_similarity(reference, model_answer)
 
-    client = genai.Client(api_key=api_key)
+    client = AsyncGroq(api_key=api_key)
 
     prompt = _JUDGE_PROMPT.format(
         question=question,
@@ -107,12 +111,12 @@ async def llm_judge(question: str, reference: str, model_answer: str) -> float:
     )
 
     try:
-        loop = asyncio.get_running_loop()
-        response = await loop.run_in_executor(
-            None,
-            lambda: client.models.generate_content(model="gemini-1.5-flash", contents=prompt),
+        response = await client.chat.completions.create(
+            model=JUDGE_MODEL,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.0,
         )
-        raw = response.text.strip()
+        raw = response.choices[0].message.content.strip()
 
         # Strip markdown code fences if present
         raw = re.sub(r"^```(?:json)?\s*", "", raw)
