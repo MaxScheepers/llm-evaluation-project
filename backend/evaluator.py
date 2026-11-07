@@ -155,7 +155,7 @@ async def run_evaluation(
     all_tasks = get_all_tasks()
     tasks = _limit_tasks(all_tasks, tasks_per_category)
 
-    run_id = create_run()
+    run_id = create_run(repetitions)
     log.info("Run #%d started — %d models × %d tasks × %d reps", run_id, len(models), len(tasks), repetitions)
 
     # One semaphore per provider. Unknown providers get 1 slot.

@@ -61,7 +61,7 @@ _active_task: asyncio.Task | None = None
 
 
 class RunConfig(BaseModel):
-    repetitions: int = Field(default=1, ge=1, le=3)
+    repetitions: int = Field(default=1, ge=1, le=5)
     tasks_per_category: int = Field(default=3, ge=1, le=10)
 
 
@@ -139,13 +139,13 @@ async def reset_results() -> dict[str, str]:
 
 
 @app.get("/results", response_model=list[dict[str, Any]])
-async def get_leaderboard() -> list[dict[str, Any]]:
-    return db.get_leaderboard()
+async def get_leaderboard(scope: db.Scope = "all") -> list[dict[str, Any]]:
+    return db.get_leaderboard(scope)
 
 
 @app.get("/results/{model_id}", response_model=dict[str, Any])
-async def get_model_results(model_id: str) -> dict[str, Any]:
-    detail = db.get_model_detail(model_id)
+async def get_model_results(model_id: str, scope: db.Scope = "all") -> dict[str, Any]:
+    detail = db.get_model_detail(model_id, scope)
     if not detail["category_scores"] and not detail["task_results"]:
         raise HTTPException(status_code=404, detail=f"No results found for model '{model_id}'.")
     return detail
@@ -155,7 +155,7 @@ async def get_model_results(model_id: str) -> dict[str, Any]:
 async def list_runs() -> list[dict[str, Any]]:
     with db.get_connection() as conn:
         rows = conn.execute(
-            "SELECT id, status, started_at, finished_at FROM runs ORDER BY id DESC"
+            "SELECT id, status, started_at, finished_at, repetitions FROM runs ORDER BY id DESC"
         ).fetchall()
     return [dict(r) for r in rows]
 

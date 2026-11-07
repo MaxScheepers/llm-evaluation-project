@@ -122,15 +122,19 @@ export default function RunButton({ onRunStart, onRunComplete }: Props) {
               <input
                 type="range"
                 min={1}
-                max={3}
+                max={5}
                 value={config.repetitions}
                 onChange={(e) => setConfig({ ...config, repetitions: Number(e.target.value) })}
                 className="w-full accent-indigo-500"
               />
               <div className="flex justify-between text-xs text-gray-500 mt-1">
                 <span>1 — quick</span>
-                <span>3 — thorough</span>
+                <span>5 — thorough</span>
               </div>
+              <p className="text-xs text-gray-500 mt-2">
+                Consistency is only measured from 3 repetitions. Below that, the score uses
+                correctness and latency only.
+              </p>
             </div>
 
             {/* Tasks per category */}

@@ -5,11 +5,17 @@ Schema: models, tasks, runs (evaluation sessions), and results (per-task scores)
 
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 # In the container __file__ is /app/database.py, so this resolves to /app/results/eval.db,
 # which matches the compose volume ./results:/app/results.
 DB_PATH = Path(__file__).parent / "results" / "eval.db"
+
+# Consistency (std across repetitions) is only meaningful with enough repetitions.
+MIN_REPS_FOR_CONSISTENCY = 3
+
+# "all":  every run together.  "last": only the most recent completed run.
+Scope = Literal["all", "last"]
 
 
 def get_connection() -> sqlite3.Connection:
@@ -44,7 +50,8 @@ def init_db() -> None:
                 id          INTEGER PRIMARY KEY AUTOINCREMENT,
                 started_at  TEXT DEFAULT (datetime('now')),
                 finished_at TEXT,
-                status      TEXT DEFAULT 'running'  -- 'running' | 'completed' | 'failed'
+                status      TEXT DEFAULT 'running',  -- 'running' | 'completed' | 'failed'
+                repetitions INTEGER NOT NULL DEFAULT 1
             );
 
             CREATE TABLE IF NOT EXISTS results (
@@ -77,6 +84,15 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "error_message" not in cols:
         conn.execute("ALTER TABLE results ADD COLUMN error_message TEXT")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_results_status ON results(status)")
+
+    run_cols = {row["name"] for row in conn.execute("PRAGMA table_info(runs)")}
+    if "repetitions" not in run_cols:
+        conn.execute("ALTER TABLE runs ADD COLUMN repetitions INTEGER NOT NULL DEFAULT 1")
+        # Old runs did not record it. Derive it from the stored repetition indexes.
+        conn.execute(
+            """UPDATE runs SET repetitions = COALESCE(
+                   (SELECT MAX(run_index) + 1 FROM results WHERE results.run_id = runs.id), 1)"""
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -121,9 +137,9 @@ def get_all_tasks() -> list[dict[str, Any]]:
 # Run helpers
 # ---------------------------------------------------------------------------
 
-def create_run() -> int:
+def create_run(repetitions: int = 1) -> int:
     with get_connection() as conn:
-        cur = conn.execute("INSERT INTO runs DEFAULT VALUES")
+        cur = conn.execute("INSERT INTO runs (repetitions) VALUES (?)", (repetitions,))
         return cur.lastrowid
 
 
@@ -182,94 +198,130 @@ def insert_result(
         )
 
 
-def get_leaderboard() -> list[dict[str, Any]]:
+def _scope_clause(scope: str) -> str:
+    """SQL fragment restricting results (alias r) to a scope. Never built from user text."""
+    if scope == "all":
+        return ""
+    if scope == "last":
+        return "AND r.run_id = (SELECT MAX(id) FROM runs WHERE status = 'completed')"
+    raise ValueError(f"Unknown scope: {scope!r}")
+
+
+def _overall_score(row: dict[str, Any], use_consistency: bool) -> float:
     """
-    Aggregate per-model stats across all completed runs.
-    Returns one row per model with overall_score, avg correctness, latency, consistency.
+    Correctness 60%, latency 20% (inverted, capped at 5s), consistency 20%.
+    Without consistency the other two are scaled up to 100% (0.6/0.8, 0.2/0.8).
     """
-    query = """
-        WITH per_model_task AS (
-            -- average correctness and stddev proxy across run_index repetitions
-            SELECT
-                r.model_id,
-                t.category,
-                r.task_id,
-                AVG(r.correctness_score)                                AS avg_correctness,
-                -- SQLite has no STDDEV; use variance approximation manually
-                AVG(r.correctness_score * r.correctness_score)
-                    - AVG(r.correctness_score) * AVG(r.correctness_score) AS variance,
-                AVG(r.latency_ms)                                        AS avg_latency
+    latency_score = 5.0 * max(0.0, (5000 - row["latency_ms"]) / 5000.0)
+    partial = 0.6 * row["correctness"] + 0.2 * latency_score
+    if use_consistency:
+        return round(partial + 0.2 * (5.0 - min(row["consistency_std"], 5.0)), 3)
+    return round(partial / 0.8, 3)
+
+
+def get_leaderboard(scope: Scope = "all") -> list[dict[str, Any]]:
+    """
+    Aggregate per-model stats from rows with status='ok' only.
+
+    scope="all":  all runs together. scope="last": the latest completed run.
+    Correctness and latency use every ok row. Consistency is the std across
+    repetitions within one run, and only for runs with >= MIN_REPS_FOR_CONSISTENCY
+    repetitions and tasks with >= 2 valid repetitions; otherwise it is None.
+    Weights are the same for the whole table: if any model lacks a consistency
+    value, consistency is left out of every overall score.
+    """
+    scope_sql = _scope_clause(scope)
+    query = f"""
+        WITH base AS (
+            SELECT r.model_id, r.task_id, r.run_id, r.correctness_score, r.latency_ms,
+                   runs.repetitions AS run_reps
             FROM results r
-            JOIN tasks t ON t.id = r.task_id
-            WHERE r.status = 'ok'
-            GROUP BY r.model_id, r.task_id
+            JOIN runs ON runs.id = r.run_id
+            WHERE r.status = 'ok' AND r.correctness_score IS NOT NULL {scope_sql}
+        ),
+        per_task AS (
+            SELECT model_id, task_id,
+                   AVG(correctness_score) AS avg_correctness,
+                   AVG(latency_ms)        AS avg_latency
+            FROM base
+            GROUP BY model_id, task_id
         ),
         per_model AS (
-            SELECT
-                model_id,
-                AVG(avg_correctness)        AS correctness,
-                AVG(avg_latency)            AS latency_ms,
-                AVG(SQRT(MAX(variance, 0))) AS consistency_std
-            FROM per_model_task
+            SELECT model_id,
+                   AVG(avg_correctness) AS correctness,
+                   AVG(avg_latency)     AS latency_ms
+            FROM per_task
             GROUP BY model_id
         ),
-        valid_counts AS (
-            SELECT model_id, COUNT(*) AS n_valid
-            FROM results WHERE status = 'ok'
+        per_run_task AS (
+            -- SQLite has no STDDEV; variance = E[x^2] - E[x]^2
+            SELECT model_id,
+                   AVG(correctness_score * correctness_score)
+                       - AVG(correctness_score) * AVG(correctness_score) AS variance
+            FROM base
+            WHERE run_reps >= :min_reps
+            GROUP BY model_id, run_id, task_id
+            HAVING COUNT(*) >= 2
+        ),
+        consistency AS (
+            SELECT model_id,
+                   AVG(SQRT(MAX(variance, 0))) AS consistency_std,
+                   COUNT(*)                    AS n_consistency_tasks
+            FROM per_run_task
             GROUP BY model_id
         ),
-        total_counts AS (
-            SELECT model_id, COUNT(*) AS n_total
-            FROM results
-            GROUP BY model_id
+        counts AS (
+            SELECT r.model_id,
+                   SUM(r.status = 'ok') AS n_valid,
+                   COUNT(*)             AS n_total
+            FROM results r
+            WHERE 1 = 1 {scope_sql}
+            GROUP BY r.model_id
         )
-        SELECT
-            m.id        AS model_id,
-            m.name,
-            m.type,
-            pm.correctness,
-            pm.latency_ms,
-            pm.consistency_std,
-            vc.n_valid,
-            tc.n_total,
-            -- overall_score: correctness 60%, latency 20% (inverted, capped at 5s), consistency 20%
-            ROUND(
-                0.6 * pm.correctness
-                + 0.2 * (5.0 * MAX(0, (5000 - pm.latency_ms) / 5000.0))
-                + 0.2 * (5.0 - MIN(pm.consistency_std, 5.0)),
-            3) AS overall_score
+        SELECT m.id AS model_id, m.name, m.type,
+               pm.correctness, pm.latency_ms,
+               c.consistency_std,
+               COALESCE(c.n_consistency_tasks, 0) AS n_consistency_tasks,
+               cnt.n_valid, cnt.n_total
         FROM per_model pm
-        JOIN models m ON m.id = pm.model_id
-        JOIN valid_counts vc ON vc.model_id = pm.model_id
-        JOIN total_counts tc ON tc.model_id = pm.model_id
-        ORDER BY overall_score DESC
+        JOIN models m     ON m.id = pm.model_id
+        JOIN counts cnt   ON cnt.model_id = pm.model_id
+        LEFT JOIN consistency c ON c.model_id = pm.model_id
     """
     with get_connection() as conn:
-        rows = conn.execute(query).fetchall()
-    return [dict(r) for r in rows]
+        rows = [dict(r) for r in conn.execute(query, {"min_reps": MIN_REPS_FOR_CONSISTENCY})]
+
+    use_consistency = bool(rows) and all(r["consistency_std"] is not None for r in rows)
+    for r in rows:
+        r["consistency_in_score"] = use_consistency
+        r["overall_score"] = _overall_score(r, use_consistency)
+    rows.sort(key=lambda r: r["overall_score"], reverse=True)
+    return rows
 
 
-def get_model_detail(model_id: str) -> dict[str, Any]:
-    """Return per-category scores and all individual task results for one model."""
+def get_model_detail(model_id: str, scope: Scope = "all") -> dict[str, Any]:
+    """
+    Per-category scores (ok rows only) and all individual results for one model,
+    restricted to the same scope as the leaderboard.
+    """
+    scope_sql = _scope_clause(scope)
     with get_connection() as conn:
-        # Per-category averages
         cat_rows = conn.execute(
-            """SELECT t.category, ROUND(AVG(r.correctness_score), 3) AS avg_score
-               FROM results r JOIN tasks t ON t.id = r.task_id
-               WHERE r.model_id = ? AND r.status = 'ok'
-               GROUP BY t.category""",
+            f"""SELECT t.category, ROUND(AVG(r.correctness_score), 3) AS avg_score
+                FROM results r JOIN tasks t ON t.id = r.task_id
+                WHERE r.model_id = ? AND r.status = 'ok' {scope_sql}
+                GROUP BY t.category""",
             (model_id,),
         ).fetchall()
 
-        # All individual results (most recent run_index for each task)
         task_rows = conn.execute(
-            """SELECT r.task_id, t.category, t.prompt, t.reference_answer,
-                      r.run_index, r.model_answer,
-                      r.correctness_score, r.latency_ms, r.cost_per_query,
-                      r.status, r.error_message
-               FROM results r JOIN tasks t ON t.id = r.task_id
-               WHERE r.model_id = ?
-               ORDER BY t.category, r.task_id, r.run_index""",
+            f"""SELECT r.task_id, t.category, t.prompt, t.reference_answer,
+                       r.run_id, r.run_index, r.model_answer,
+                       r.correctness_score, r.latency_ms, r.cost_per_query,
+                       r.status, r.error_message
+                FROM results r JOIN tasks t ON t.id = r.task_id
+                WHERE r.model_id = ? {scope_sql}
+                ORDER BY t.category, r.task_id, r.run_id, r.run_index""",
             (model_id,),
         ).fetchall()
 

@@ -1,26 +1,31 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { api, ModelRow } from "@/lib/api";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { api, ModelRow, Run } from "@/lib/api";
+import { useScope } from "@/lib/useScope";
+import ScopeToggle from "@/components/ScopeToggle";
 import LeaderboardChart from "@/components/LeaderboardChart";
 import LeaderboardTable from "@/components/LeaderboardTable";
 import RunButton from "@/components/RunButton";
 
-export default function LeaderboardPage() {
+function Leaderboard() {
+  const [scope, setScope] = useScope();
   const [data, setData] = useState<ModelRow[]>([]);
+  const [lastRun, setLastRun] = useState<Run | null>(null);
   const [isRunning, setIsRunning] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const fetchLeaderboard = useCallback(async () => {
     try {
-      const rows = await api.leaderboard();
+      const [rows, runs] = await Promise.all([api.leaderboard(scope), api.runs()]);
       setData(rows);
+      setLastRun(runs.find((r) => r.status === "completed") ?? null);
     } catch {
       // backend not reachable yet — stay empty
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [scope]);
 
   useEffect(() => {
     fetchLeaderboard();
@@ -37,8 +42,19 @@ export default function LeaderboardPage() {
         <div>
           <h2 className="text-2xl font-bold">Leaderboard</h2>
           <p className="text-sm text-gray-400 mt-1">
-            Models ranked by overall score (correctness 60%, latency 20%, consistency 20%)
+            Models ranked by overall score (correctness 60%, latency 20%, consistency 20%).
+            Without consistency, correctness and latency are scaled up to 100%.
           </p>
+          <div className="mt-3 flex items-center gap-3">
+            <ScopeToggle scope={scope} onChange={setScope} />
+            <span className="text-xs text-gray-500">
+              {scope === "last"
+                ? lastRun
+                  ? `Run #${lastRun.id} · ${lastRun.repetitions} rep${lastRun.repetitions === 1 ? "" : "s"}`
+                  : "No completed run yet"
+                : "All runs combined"}
+            </span>
+          </div>
         </div>
         <RunButton
           onRunStart={() => setIsRunning(true)}
@@ -54,9 +70,18 @@ export default function LeaderboardPage() {
       ) : (
         <>
           {data.length > 0 && <LeaderboardChart data={data} />}
-          <LeaderboardTable data={data} isRunning={isRunning} onReset={handleReset} />
+          <LeaderboardTable data={data} scope={scope} isRunning={isRunning} onReset={handleReset} />
         </>
       )}
     </div>
+  );
+}
+
+// useSearchParams needs a Suspense boundary for static rendering.
+export default function LeaderboardPage() {
+  return (
+    <Suspense fallback={<p className="text-gray-500 text-sm">Loading…</p>}>
+      <Leaderboard />
+    </Suspense>
   );
 }

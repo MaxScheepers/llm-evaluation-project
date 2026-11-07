@@ -1,12 +1,22 @@
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
+/** "last" = latest completed run only, "all" = every run together. */
+export type Scope = "last" | "all";
+
 export interface ModelRow {
   model_id: string;
   name: string;
   type: "local" | "cloud";
   correctness: number;
   latency_ms: number;
-  consistency_std: number;
+  /** null when no run with >= 3 repetitions has a task with >= 2 valid repetitions. */
+  consistency_std: number | null;
+  n_consistency_tasks: number;
+  /** false when consistency was left out of overall_score (weights scaled to 100%). */
+  consistency_in_score: boolean;
+  /** Valid (status "ok") and total result rows. Only valid rows enter the statistics. */
+  n_valid: number;
+  n_total: number;
   overall_score: number;
 }
 
@@ -18,11 +28,15 @@ export interface ModelDetail {
     category: string;
     prompt: string;
     reference_answer: string;
+    run_id: number;
     run_index: number;
-    model_answer: string;
-    correctness_score: number;
-    latency_ms: number;
+    model_answer: string | null;
+    /** null for rows that failed (status is not "ok"). */
+    correctness_score: number | null;
+    latency_ms: number | null;
     cost_per_query: number;
+    status: "ok" | "error" | "judge_error";
+    error_message: string | null;
   }[];
 }
 
@@ -31,6 +45,7 @@ export interface Run {
   status: "running" | "completed" | "failed";
   started_at: string;
   finished_at: string | null;
+  repetitions: number;
 }
 
 export interface RunConfig {
@@ -39,11 +54,11 @@ export interface RunConfig {
 }
 
 export const api = {
-  leaderboard: (): Promise<ModelRow[]> =>
-    fetch(`${BASE}/results`).then((r) => r.json()),
+  leaderboard: (scope: Scope): Promise<ModelRow[]> =>
+    fetch(`${BASE}/results?scope=${scope}`).then((r) => r.json()),
 
-  modelDetail: (id: string): Promise<ModelDetail> =>
-    fetch(`${BASE}/results/${encodeURIComponent(id)}`).then((r) => r.json()),
+  modelDetail: (id: string, scope: Scope): Promise<ModelDetail> =>
+    fetch(`${BASE}/results/${encodeURIComponent(id)}?scope=${scope}`).then((r) => r.json()),
 
   triggerRun: (config: RunConfig): Promise<Response> =>
     fetch(`${BASE}/run`, {

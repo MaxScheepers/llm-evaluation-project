@@ -20,9 +20,21 @@ def tmp_db(tmp_path, monkeypatch):
     return db.create_run()
 
 
-def _add(run_id, idx, score, latency, status="ok"):
-    db.insert_result(run_id, "m1", "t1", idx, "ans" if status != "error" else None,
+def _add(run_id, idx, score, latency, status="ok", model_id="m1"):
+    db.insert_result(run_id, model_id, "t1", idx, "ans" if status != "error" else None,
                      score, latency, 0.0, status=status)
+
+
+def _run(reps, status="completed"):
+    """Create a run with the given repetitions and finish it with `status`."""
+    run_id = db.create_run(repetitions=reps)
+    db.finish_run(run_id, status)
+    return run_id
+
+
+def _add_scores(run_id, scores, model_id="m1", latency=1000.0):
+    for i, sc in enumerate(scores):
+        _add(run_id, i, sc, latency, model_id=model_id)
 
 
 def test_migration_adds_status_to_old_table(tmp_path, monkeypatch):
@@ -67,3 +79,126 @@ def test_model_detail_scores_only_ok_but_lists_all(tmp_db):
     detail = db.get_model_detail("m1")
     assert detail["category_scores"][0]["avg_score"] == 4.0
     assert {r["status"] for r in detail["task_results"]} == {"ok", "error"}
+
+
+# ---------------------------------------------------------------------------
+# runs.repetitions, scope and consistency
+# ---------------------------------------------------------------------------
+
+def test_create_run_stores_repetitions(tmp_db):
+    run_id = db.create_run(repetitions=5)
+    with db.get_connection() as c:
+        assert c.execute("SELECT repetitions FROM runs WHERE id=?", (run_id,)).fetchone()[0] == 5
+
+
+def test_migration_derives_repetitions_for_old_runs(tmp_path, monkeypatch):
+    path = tmp_path / "old_runs.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE runs (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at TEXT, finished_at TEXT, status TEXT)")
+    conn.execute("""CREATE TABLE results (id INTEGER PRIMARY KEY, run_id INT, model_id TEXT,
+        task_id TEXT, run_index INT, model_answer TEXT, correctness_score REAL,
+        latency_ms REAL, cost_per_query REAL, scored_at TEXT)""")
+    conn.execute("INSERT INTO runs (status) VALUES ('completed')")
+    conn.execute("INSERT INTO runs (status) VALUES ('completed')")
+    for i in range(3):
+        conn.execute("INSERT INTO results (run_id, model_id, task_id, run_index) VALUES (1,'m','t',?)", (i,))
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(db, "DB_PATH", path)
+    db.init_db()
+    with db.get_connection() as c:
+        reps = {r["id"]: r["repetitions"] for r in c.execute("SELECT id, repetitions FROM runs")}
+    assert reps == {1: 3, 2: 1}  # run 2 has no results, falls back to 1
+
+
+def test_scope_last_uses_only_latest_completed_run(tmp_db):
+    old = _run(1)
+    _add_scores(old, [1.0])
+    new = _run(1)
+    _add_scores(new, [5.0])
+    _run(1, status="failed")  # newer but not completed: must be ignored
+    assert db.get_leaderboard("last")[0]["correctness"] == 5.0
+    assert db.get_leaderboard("all")[0]["correctness"] == 3.0
+
+
+def test_scope_last_without_completed_run_is_empty(tmp_db):
+    assert db.get_leaderboard("last") == []
+
+
+def test_model_detail_respects_scope(tmp_db):
+    old = _run(1)
+    _add_scores(old, [1.0])
+    new = _run(1)
+    _add_scores(new, [5.0])
+    last = db.get_model_detail("m1", "last")
+    assert last["category_scores"][0]["avg_score"] == 5.0
+    assert {r["run_id"] for r in last["task_results"]} == {new}
+    assert db.get_model_detail("m1", "all")["category_scores"][0]["avg_score"] == 3.0
+
+
+def test_unknown_scope_raises(tmp_db):
+    with pytest.raises(ValueError):
+        db.get_leaderboard("yesterday")
+
+
+def test_consistency_is_none_below_three_reps(tmp_db):
+    run = _run(2)
+    _add_scores(run, [3.0, 5.0])
+    row = db.get_leaderboard("last")[0]
+    assert row["consistency_std"] is None
+    assert row["n_consistency_tasks"] == 0
+    assert row["consistency_in_score"] is False
+
+
+def test_overall_scales_up_without_consistency(tmp_db):
+    run = _run(1)
+    _add_scores(run, [4.0], latency=1000.0)
+    row = db.get_leaderboard("last")[0]
+    # latency score = 5 * (4000 / 5000) = 4.0 -> (0.6*4 + 0.2*4) / 0.8 = 4.0
+    assert row["overall_score"] == pytest.approx(4.0, abs=1e-3)
+
+
+def test_consistency_computed_with_three_reps(tmp_db):
+    run = _run(3)
+    _add_scores(run, [3.0, 5.0, 4.0])
+    row = db.get_leaderboard("last")[0]
+    assert row["consistency_std"] == pytest.approx(0.8165, abs=1e-3)
+    assert row["n_consistency_tasks"] == 1
+    assert row["consistency_in_score"] is True
+    # 0.6*4 + 0.2*4 + 0.2*(5 - 0.8165)
+    assert row["overall_score"] == pytest.approx(4.037, abs=1e-3)
+
+
+def test_task_with_single_valid_rep_is_skipped_for_consistency(tmp_db):
+    run = _run(3)
+    _add(run, 0, 4.0, 1000.0)
+    _add(run, 1, None, None, status="error")
+    _add(run, 2, None, None, status="error")
+    assert db.get_leaderboard("last")[0]["consistency_std"] is None
+
+
+def test_all_scope_ignores_runs_with_fewer_than_three_reps_for_consistency(tmp_db):
+    short = _run(2)
+    _add_scores(short, [1.0, 5.0])  # large spread, must not count
+    long = _run(3)
+    _add_scores(long, [4.0, 4.0, 4.0])
+    row = db.get_leaderboard("all")[0]
+    assert row["consistency_std"] == pytest.approx(0.0, abs=1e-6)
+    assert row["n_consistency_tasks"] == 1
+
+
+def test_consistency_dropped_for_all_models_if_one_lacks_it(tmp_db):
+    db.upsert_model("m2", "m2", "groq", "cloud")
+    long = _run(3)
+    _add_scores(long, [3.0, 5.0, 4.0], model_id="m1")
+    for i in range(3):  # m2 has no valid reps
+        _add(long, i, None, None, status="error", model_id="m2")
+    short = _run(1)
+    _add_scores(short, [4.0], model_id="m2")
+    rows = db.get_leaderboard("all")
+    by_id = {r["model_id"]: r for r in rows}
+    assert by_id["m1"]["consistency_std"] is not None
+    assert by_id["m2"]["consistency_std"] is None
+    assert all(r["consistency_in_score"] is False for r in rows)
+    # m1 is scored without consistency too: (0.6*4 + 0.2*4) / 0.8
+    assert by_id["m1"]["overall_score"] == pytest.approx(4.0, abs=1e-3)

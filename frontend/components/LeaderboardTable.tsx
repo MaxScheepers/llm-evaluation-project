@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { ModelRow } from "@/lib/api";
+import { ModelRow, Scope } from "@/lib/api";
 
 interface Props {
   data: ModelRow[];
+  scope: Scope;
   isRunning: boolean;
   onReset: () => void;
 }
@@ -13,7 +14,8 @@ function fmt(n: number, decimals = 2) {
   return n.toFixed(decimals);
 }
 
-export default function LeaderboardTable({ data, isRunning, onReset }: Props) {
+export default function LeaderboardTable({ data, scope, isRunning, onReset }: Props) {
+  const consistencyOmitted = data.length > 0 && !data[0].consistency_in_score;
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 overflow-hidden">
       <div className="flex items-center justify-between px-4 py-3 border-b border-gray-800">
@@ -41,13 +43,14 @@ export default function LeaderboardTable({ data, isRunning, onReset }: Props) {
             <th className="px-4 py-3 text-right">Correctness</th>
             <th className="px-4 py-3 text-right">Latency (ms)</th>
             <th className="px-4 py-3 text-right">Consistency σ</th>
+            <th className="px-4 py-3 text-right" title="Valid results / all results. Only valid results enter the statistics.">Valid</th>
             <th className="px-4 py-3 text-right">Overall</th>
           </tr>
         </thead>
         <tbody>
           {data.length === 0 && (
             <tr>
-              <td colSpan={7} className="px-4 py-8 text-center text-gray-500">
+              <td colSpan={8} className="px-4 py-8 text-center text-gray-500">
                 No results yet. Run an evaluation to get started.
               </td>
             </tr>
@@ -60,7 +63,7 @@ export default function LeaderboardTable({ data, isRunning, onReset }: Props) {
               <td className="px-4 py-3 text-gray-500">{i + 1}</td>
               <td className="px-4 py-3">
                 <Link
-                  href={`/models/${encodeURIComponent(row.model_id)}`}
+                  href={`/models/${encodeURIComponent(row.model_id)}?scope=${scope}`}
                   className="text-indigo-400 hover:text-indigo-300 underline underline-offset-2"
                 >
                   {row.name}
@@ -79,7 +82,12 @@ export default function LeaderboardTable({ data, isRunning, onReset }: Props) {
               </td>
               <td className="px-4 py-3 text-right">{fmt(row.correctness)}</td>
               <td className="px-4 py-3 text-right">{fmt(row.latency_ms, 0)}</td>
-              <td className="px-4 py-3 text-right">{fmt(row.consistency_std)}</td>
+              <td className="px-4 py-3 text-right">
+                {row.consistency_std === null ? "–" : fmt(row.consistency_std)}
+              </td>
+              <td className="px-4 py-3 text-right text-gray-400">
+                {row.n_valid}/{row.n_total}
+              </td>
               <td className="px-4 py-3 text-right font-semibold text-indigo-300">
                 {fmt(row.overall_score)}
               </td>
@@ -87,6 +95,12 @@ export default function LeaderboardTable({ data, isRunning, onReset }: Props) {
           ))}
         </tbody>
       </table>
+      {consistencyOmitted && (
+        <p className="border-t border-gray-800 px-4 py-2 text-xs text-gray-500">
+          Consistency is not part of the overall score: it needs a run with at least 3 repetitions
+          and is not available for every model here.
+        </p>
+      )}
     </div>
   );
 }
