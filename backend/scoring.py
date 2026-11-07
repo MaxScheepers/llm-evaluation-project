@@ -35,17 +35,27 @@ class JudgeError(Exception):
 # ---------------------------------------------------------------------------
 
 def _normalise(text: str) -> str:
-    """Lowercase, collapse whitespace, strip punctuation for fair comparison."""
+    """Lowercase, join digit groups ("299 792 458"), collapse whitespace, strip punctuation."""
     text = text.lower().strip()
+    text = re.sub(r"(?<=\d)[ ,](?=\d{3}(?!\d))", "", text)
     text = re.sub(r"\s+", " ", text)
     text = re.sub(r"[^\w\s]", "", text)
     return text
 
 
 def exact_match(reference: str, model_answer: str) -> float:
-    """Return 5.0 if reference (normalised) is contained in model_answer, else 0.0."""
-    if _normalise(reference) in _normalise(model_answer):
-        return 5.0
+    """
+    Return 5.0 if the reference occurs in the answer as whole words, else 0.0.
+    The reference may list alternatives separated by "|" (e.g. "8|eight"); one hit is enough.
+    Whole-word matching stops short references like "Au" from hitting inside "because".
+    """
+    answer = _normalise(model_answer)
+    refs = [r for r in (_normalise(a) for a in reference.split("|")) if r]
+    if not refs:
+        return 5.0  # empty reference matches everything
+    for ref in refs:
+        if re.search(rf"(?<!\w){re.escape(ref)}(?!\w)", answer):
+            return 5.0
     return 0.0
 
 

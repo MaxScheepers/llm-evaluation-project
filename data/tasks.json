@@ -10,7 +10,7 @@
     "id": "fact_002",
     "category": "factual",
     "prompt": "How many planets are in our solar system?",
-    "reference_answer": "8",
+    "reference_answer": "8|eight",
     "scoring_method": "exact_match"
   },
   {
@@ -38,14 +38,14 @@
     "id": "fact_006",
     "category": "factual",
     "prompt": "Who wrote the play Hamlet?",
-    "reference_answer": "William Shakespeare",
+    "reference_answer": "William Shakespeare|Shakespeare",
     "scoring_method": "exact_match"
   },
   {
     "id": "fact_007",
     "category": "factual",
     "prompt": "What is the largest ocean on Earth?",
-    "reference_answer": "Pacific Ocean",
+    "reference_answer": "Pacific Ocean|Pacific",
     "scoring_method": "exact_match"
   },
   {
@@ -59,14 +59,14 @@
     "id": "fact_009",
     "category": "factual",
     "prompt": "What is the currency of Japan?",
-    "reference_answer": "Yen",
+    "reference_answer": "Yen|JPY",
     "scoring_method": "exact_match"
   },
   {
     "id": "fact_010",
     "category": "factual",
     "prompt": "What is the tallest mountain in the world?",
-    "reference_answer": "Mount Everest",
+    "reference_answer": "Mount Everest|Mt Everest|Everest",
     "scoring_method": "exact_match"
   },
   {

@@ -78,6 +78,24 @@ def test_exact_match_both_empty_matches():
     assert scoring.exact_match("", "") == 5.0
 
 
+def test_exact_match_accepts_alternatives():
+    assert scoring.exact_match("8|eight", "There are eight planets.") == 5.0
+    assert scoring.exact_match("8|eight", "There are 8 planets.") == 5.0
+    assert scoring.exact_match("8|eight", "There are nine planets.") == 0.0
+
+
+def test_exact_match_requires_whole_words():
+    assert scoring.exact_match("Au", "The symbol is Au.") == 5.0
+    assert scoring.exact_match("Au", "Silver is Ag because it is shiny.") == 0.0
+    assert scoring.exact_match("1945", "It ended in 19450.") == 0.0
+
+
+def test_exact_match_joins_digit_groups():
+    assert scoring.exact_match("299792458", "299 792 458 m/s") == 5.0
+    assert scoring.exact_match("299792458", "299,792,458 m/s") == 5.0
+    assert scoring.exact_match("299792458", "about 300 000 000 m/s") == 0.0
+
+
 def test_exact_match_keeps_umlauts():
     assert scoring.exact_match("naïve", "Naïve!") == 5.0
     assert scoring.exact_match("Müller", "herr müller") == 5.0
