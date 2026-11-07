@@ -56,7 +56,7 @@ Open `.env` and add your keys:
 GROQ_API_KEY=your_key_here
 ```
 
-The key is optional. The evaluator skips Groq models if it is missing. The `llm_judge` scoring method uses a local Ollama model (`qwen2.5:14b`, override with `JUDGE_MODEL`). If the judge call fails, it falls back to embedding similarity.
+The key is optional. The evaluator skips Groq models if it is missing. The `llm_judge` scoring method uses a local Ollama model (`qwen2.5:14b`, override with `JUDGE_MODEL`). If the judge call fails there is no fallback: the result is stored with `status='judge_error'` and excluded from statistics.
 
 Get a free key at:
 - Groq: [console.groq.com](https://console.groq.com/keys)

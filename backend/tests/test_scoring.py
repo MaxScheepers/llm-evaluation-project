@@ -43,16 +43,6 @@ def _patch_judge(monkeypatch, content=None, error=None):
     return calls
 
 
-SENTINEL_FALLBACK = 2.5
-
-
-@pytest.fixture
-def fallback_sentinel(monkeypatch):
-    """Replace embedding_similarity so a fallback is visible as SENTINEL_FALLBACK."""
-    monkeypatch.setattr(scoring, "embedding_similarity", lambda ref, ans: SENTINEL_FALLBACK)
-    return SENTINEL_FALLBACK
-
-
 def _judge(question="q", reference="r", answer="a") -> float:
     return asyncio.run(scoring.llm_judge(question, reference, answer))
 
@@ -140,22 +130,35 @@ def test_embedding_empty_strings_do_not_raise(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# llm_judge: fallback paths
+# llm_judge: failure paths (no fallback, JudgeError instead)
 # ---------------------------------------------------------------------------
 
-def test_judge_invalid_json_falls_back_without_raising(monkeypatch, fallback_sentinel):
+def test_judge_invalid_json_raises_judge_error(monkeypatch):
     _patch_judge(monkeypatch, content="this is not json")
-    assert _judge() == fallback_sentinel
+    with pytest.raises(scoring.JudgeError):
+        _judge()
 
 
-def test_judge_text_around_json_falls_back(monkeypatch, fallback_sentinel):
+def test_judge_text_around_json_raises_judge_error(monkeypatch):
     _patch_judge(monkeypatch, content='Here is the JSON: {"correctness": 4, "completeness": 4, "clarity": 4}')
-    assert _judge() == fallback_sentinel
+    with pytest.raises(scoring.JudgeError):
+        _judge()
 
 
-def test_judge_client_exception_falls_back(monkeypatch, fallback_sentinel):
+def test_judge_client_exception_raises_judge_error(monkeypatch):
     _patch_judge(monkeypatch, error=ConnectionError("network down"))
-    assert _judge() == fallback_sentinel
+    with pytest.raises(scoring.JudgeError):
+        _judge()
+
+
+def test_judge_failure_does_not_call_embedding(monkeypatch):
+    def boom(ref, ans):
+        raise AssertionError("embedding must not be used as a fallback")
+
+    monkeypatch.setattr(scoring, "embedding_similarity", boom)
+    _patch_judge(monkeypatch, error=TimeoutError("slow"))
+    with pytest.raises(scoring.JudgeError):
+        _judge()
 
 
 # ---------------------------------------------------------------------------

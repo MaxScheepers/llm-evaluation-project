@@ -27,7 +27,7 @@ from database import (
     init_db,
 )
 from models import BaseModel, build_default_models
-from scoring import score
+from scoring import JudgeError, score
 
 TASKS_PATH = Path(__file__).parent.parent / "data" / "tasks.json"
 REPETITIONS = 3        # number of times each task is run per model
@@ -63,41 +63,45 @@ async def _evaluate_single(
 ) -> None:
     """Run one model on one task (one repetition) with concurrency control."""
     async with sem:
+        base = dict(run_id=run_id, model_id=model.model_id, task_id=task["id"], run_index=run_index)
+
+        # 1. Model call. A failure here is an 'error' row: no answer, nothing measured.
         try:
             response = await model.generate(task["prompt"])
+        except Exception as exc:
+            log.error("model=%s  task=%s  rep=%d — %s", model.model_id, task["id"], run_index, exc)
+            insert_result(
+                **base, model_answer=None, correctness_score=None, latency_ms=None,
+                cost_per_query=0.0, status="error", error_message=f"{type(exc).__name__}: {exc}",
+            )
+            return
+
+        # 2. Scoring. The answer is valid even if scoring fails, so keep it.
+        try:
             correctness = await score(
                 method=task["scoring_method"],
                 question=task["prompt"],
                 reference=task["reference_answer"],
                 model_answer=response.text,
             )
-            insert_result(
-                run_id=run_id,
-                model_id=model.model_id,
-                task_id=task["id"],
-                run_index=run_index,
-                model_answer=response.text,
-                correctness_score=correctness,
-                latency_ms=response.latency_ms,
-                cost_per_query=response.cost_usd,
-            )
-            log.info(
-                "%-30s  task=%-15s  rep=%d  score=%.2f  latency=%dms",
-                model.model_id, task["id"], run_index, correctness, response.latency_ms,
-            )
         except Exception as exc:
-            log.error("model=%s  task=%s  rep=%d — %s", model.model_id, task["id"], run_index, exc)
-            # Insert a null result so the run remains consistent
+            status = "judge_error" if isinstance(exc, JudgeError) else "error"
+            log.error("scoring failed model=%s  task=%s  rep=%d — %s", model.model_id, task["id"], run_index, exc)
             insert_result(
-                run_id=run_id,
-                model_id=model.model_id,
-                task_id=task["id"],
-                run_index=run_index,
-                model_answer="",
-                correctness_score=0.0,
-                latency_ms=0.0,
-                cost_per_query=0.0,
+                **base, model_answer=response.text, correctness_score=None,
+                latency_ms=response.latency_ms, cost_per_query=response.cost_usd,
+                status=status, error_message=f"{type(exc).__name__}: {exc}",
             )
+            return
+
+        insert_result(
+            **base, model_answer=response.text, correctness_score=correctness,
+            latency_ms=response.latency_ms, cost_per_query=response.cost_usd,
+        )
+        log.info(
+            "%-30s  task=%-15s  rep=%d  score=%.2f  latency=%dms",
+            model.model_id, task["id"], run_index, correctness, response.latency_ms,
+        )
 
 
 async def run_evaluation(

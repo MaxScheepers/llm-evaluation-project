@@ -23,6 +23,10 @@ from sentence_transformers import SentenceTransformer
 log = logging.getLogger("scoring")
 
 
+class JudgeError(Exception):
+    """The LLM judge could not produce a valid score (call failed or output unusable)."""
+
+
 # ---------------------------------------------------------------------------
 # Exact match
 # ---------------------------------------------------------------------------
@@ -106,7 +110,8 @@ async def llm_judge(question: str, reference: str, model_answer: str) -> float:
     """
     Use a local Ollama LLM to score the answer. Returns the average of
     correctness, completeness, and clarity (1–5 scale).
-    Falls back to embedding_similarity if the call fails or the output is not valid JSON.
+    Raises JudgeError if the call fails or the output is not valid JSON.
+    There is deliberately no fallback to another scoring method.
     """
     prompt = _JUDGE_PROMPT.format(
         question=question,
@@ -131,8 +136,7 @@ async def llm_judge(question: str, reference: str, model_answer: str) -> float:
         scores = [min(5.0, max(1.0, s)) for s in scores]
         return round(sum(scores) / len(scores), 3)
     except Exception as e:
-        log.warning("llm_judge failed (%s), falling back to embedding similarity.", e)
-        return embedding_similarity(reference, model_answer)
+        raise JudgeError(f"{type(e).__name__}: {e}") from e
 
 
 # ---------------------------------------------------------------------------

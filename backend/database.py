@@ -57,13 +57,26 @@ def init_db() -> None:
                 correctness_score  REAL,
                 latency_ms         REAL,
                 cost_per_query     REAL DEFAULT 0.0,
-                scored_at          TEXT DEFAULT (datetime('now'))
+                scored_at          TEXT DEFAULT (datetime('now')),
+                status             TEXT NOT NULL DEFAULT 'ok',  -- 'ok' | 'error' | 'judge_error'
+                error_message      TEXT
             );
 
             CREATE INDEX IF NOT EXISTS idx_results_model  ON results(model_id);
             CREATE INDEX IF NOT EXISTS idx_results_task   ON results(task_id);
             CREATE INDEX IF NOT EXISTS idx_results_run    ON results(run_id);
         """)
+        _migrate(conn)
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add columns that older databases lack. Existing rows get status='ok'."""
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(results)")}
+    if "status" not in cols:
+        conn.execute("ALTER TABLE results ADD COLUMN status TEXT NOT NULL DEFAULT 'ok'")
+    if "error_message" not in cols:
+        conn.execute("ALTER TABLE results ADD COLUMN error_message TEXT")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_results_status ON results(status)")
 
 
 # ---------------------------------------------------------------------------
@@ -146,19 +159,26 @@ def insert_result(
     model_id: str,
     task_id: str,
     run_index: int,
-    model_answer: str,
-    correctness_score: float,
-    latency_ms: float,
+    model_answer: str | None,
+    correctness_score: float | None,
+    latency_ms: float | None,
     cost_per_query: float = 0.0,
+    status: str = "ok",
+    error_message: str | None = None,
 ) -> None:
+    """
+    Persist one result. status is 'ok', 'error' (model call failed) or
+    'judge_error' (answer exists, scoring failed). Only 'ok' rows count in statistics,
+    so non-ok rows should carry NULL for the values that could not be measured.
+    """
     with get_connection() as conn:
         conn.execute(
             """INSERT INTO results
                (run_id, model_id, task_id, run_index, model_answer,
-                correctness_score, latency_ms, cost_per_query)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                correctness_score, latency_ms, cost_per_query, status, error_message)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (run_id, model_id, task_id, run_index, model_answer,
-             correctness_score, latency_ms, cost_per_query),
+             correctness_score, latency_ms, cost_per_query, status, error_message),
         )
 
 
@@ -181,6 +201,7 @@ def get_leaderboard() -> list[dict[str, Any]]:
                 AVG(r.latency_ms)                                        AS avg_latency
             FROM results r
             JOIN tasks t ON t.id = r.task_id
+            WHERE r.status = 'ok'
             GROUP BY r.model_id, r.task_id
         ),
         per_model AS (
@@ -191,6 +212,16 @@ def get_leaderboard() -> list[dict[str, Any]]:
                 AVG(SQRT(MAX(variance, 0))) AS consistency_std
             FROM per_model_task
             GROUP BY model_id
+        ),
+        valid_counts AS (
+            SELECT model_id, COUNT(*) AS n_valid
+            FROM results WHERE status = 'ok'
+            GROUP BY model_id
+        ),
+        total_counts AS (
+            SELECT model_id, COUNT(*) AS n_total
+            FROM results
+            GROUP BY model_id
         )
         SELECT
             m.id        AS model_id,
@@ -199,6 +230,8 @@ def get_leaderboard() -> list[dict[str, Any]]:
             pm.correctness,
             pm.latency_ms,
             pm.consistency_std,
+            vc.n_valid,
+            tc.n_total,
             -- overall_score: correctness 60%, latency 20% (inverted, capped at 5s), consistency 20%
             ROUND(
                 0.6 * pm.correctness
@@ -207,6 +240,8 @@ def get_leaderboard() -> list[dict[str, Any]]:
             3) AS overall_score
         FROM per_model pm
         JOIN models m ON m.id = pm.model_id
+        JOIN valid_counts vc ON vc.model_id = pm.model_id
+        JOIN total_counts tc ON tc.model_id = pm.model_id
         ORDER BY overall_score DESC
     """
     with get_connection() as conn:
@@ -221,7 +256,7 @@ def get_model_detail(model_id: str) -> dict[str, Any]:
         cat_rows = conn.execute(
             """SELECT t.category, ROUND(AVG(r.correctness_score), 3) AS avg_score
                FROM results r JOIN tasks t ON t.id = r.task_id
-               WHERE r.model_id = ?
+               WHERE r.model_id = ? AND r.status = 'ok'
                GROUP BY t.category""",
             (model_id,),
         ).fetchall()
@@ -230,7 +265,8 @@ def get_model_detail(model_id: str) -> dict[str, Any]:
         task_rows = conn.execute(
             """SELECT r.task_id, t.category, t.prompt, t.reference_answer,
                       r.run_index, r.model_answer,
-                      r.correctness_score, r.latency_ms, r.cost_per_query
+                      r.correctness_score, r.latency_ms, r.cost_per_query,
+                      r.status, r.error_message
                FROM results r JOIN tasks t ON t.id = r.task_id
                WHERE r.model_id = ?
                ORDER BY t.category, r.task_id, r.run_index""",
