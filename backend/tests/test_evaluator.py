@@ -5,6 +5,7 @@ Fake models and fake scoring only: no network, no database.
 
 import asyncio
 
+import httpx
 import pytest
 
 import evaluator
@@ -22,6 +23,7 @@ class FakeModel:
 
     async def generate(self, prompt):
         t = self.tracker
+        t.setdefault("calls", {})[self.model_id] = t.get("calls", {}).get(self.model_id, 0) + 1
         t["active"][self.provider] = t["active"].get(self.provider, 0) + 1
         t["max"][self.provider] = max(t["max"].get(self.provider, 0), t["active"][self.provider])
         t["max_total"] = max(t.get("max_total", 0), sum(t["active"].values()))
@@ -142,3 +144,36 @@ def test_judge_shares_the_ollama_limit_with_local_models(monkeypatch, tracker, r
 
     asyncio.run(go())
     assert not judge_started_while_busy["flag"]
+
+
+def _fast_retry(monkeypatch):
+    """Run the real with_retry but skip the backoff sleeps."""
+    real = evaluator.with_retry
+
+    async def no_sleep(_):
+        return None
+
+    async def fast(func, **kw):
+        return await real(func, sleep=no_sleep, **kw)
+
+    monkeypatch.setattr(evaluator, "with_retry", fast)
+
+
+def _http_error(status):
+    request = httpx.Request("POST", "http://test")
+    return httpx.HTTPStatusError("boom", request=request, response=httpx.Response(status, request=request))
+
+
+def test_ollama_gets_two_attempts_and_groq_four(monkeypatch, tracker, rows):
+    _fast_retry(monkeypatch)
+
+    async def go():
+        sems = {"groq": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
+        o = FakeModel("o", "ollama", tracker, fail=httpx.ReadTimeout("slow"))
+        g = FakeModel("g", "groq", tracker, fail=_http_error(503))
+        await evaluator._evaluate_single(o, TASK, 1, 0, sems)
+        await evaluator._evaluate_single(g, TASK, 1, 0, sems)
+
+    asyncio.run(go())
+    assert tracker["calls"] == {"o": 2, "g": 4}
+    assert [r["status"] for r in rows] == ["error", "error"]

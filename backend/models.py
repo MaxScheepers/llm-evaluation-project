@@ -17,6 +17,9 @@ load_dotenv()
 
 log = logging.getLogger("models")
 
+# Per-request timeout for Ollama. Covers loading the model into memory plus generation.
+OLLAMA_TIMEOUT_S = 300.0
+
 @dataclass
 class ModelResponse:
     text: str
@@ -52,7 +55,7 @@ class OllamaModel(BaseModel):
         url = f"{self.base_url}/api/generate"
         payload = {"model": self.ollama_model_name, "prompt": prompt, "stream": False}
         start = time.perf_counter()
-        async with httpx.AsyncClient(timeout=120.0) as client:
+        async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT_S) as client:
             resp = await client.post(url, json=payload)
             resp.raise_for_status()
             data = resp.json()
@@ -77,7 +80,8 @@ class GroqModel(BaseModel):
         api_key = os.environ.get("GROQ_API_KEY")
         if not api_key:
             raise EnvironmentError("GROQ_API_KEY not set in environment")
-        self._client = AsyncGroq(api_key=api_key)
+        # max_retries=0: retries are handled in retry.py, not twice (SDK default is 2).
+        self._client = AsyncGroq(api_key=api_key, max_retries=0)
         self.groq_model_name = model_name
         self.model_id = f"groq-{model_name}"
 

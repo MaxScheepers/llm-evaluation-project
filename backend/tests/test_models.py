@@ -48,3 +48,13 @@ def test_judge_model_is_not_a_test_model(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
     tested = [m.ollama_model_name for m in models.build_default_models() if m.provider == "ollama"]
     assert scoring.JUDGE_MODEL not in tested
+
+
+def test_groq_sdk_retries_are_disabled(monkeypatch):
+    # Retries live in retry.py. SDK retries on top would multiply the attempts.
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    assert models.GroqModel("qwen/qwen3.8-27b")._client.max_retries == 0
+
+
+def test_ollama_timeout_is_300_seconds():
+    assert models.OLLAMA_TIMEOUT_S == 300.0

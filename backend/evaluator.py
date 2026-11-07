@@ -27,7 +27,7 @@ from database import (
     init_db,
 )
 from models import BaseModel, build_default_models
-from retry import with_retry
+from retry import attempts_for, with_retry
 from scoring import JudgeError, score
 
 TASKS_PATH = Path(__file__).parent.parent / "data" / "tasks.json"
@@ -74,9 +74,12 @@ async def _evaluate_single(
     # 1. Model call, under its provider's limit. A failure (after retries) is an
     #    'error' row: no answer, nothing measured.
     try:
+        # The slot is held during retry backoff on purpose: it also paces other calls to a
+        # provider that is currently rate-limiting.
         async with sems[model.provider]:
             response = await with_retry(
                 lambda: model.generate(task["prompt"]),
+                attempts=attempts_for(model.provider),
                 label=f"{model.model_id} task={task['id']}",
             )
     except Exception as exc:

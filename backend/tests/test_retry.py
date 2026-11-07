@@ -7,7 +7,7 @@ import asyncio
 import httpx
 import pytest
 
-from retry import is_retryable, retry_after_seconds, with_retry
+from retry import attempts_for, is_retryable, retry_after_seconds, with_retry
 
 
 def _http_error(status, headers=None):
@@ -104,3 +104,9 @@ def test_is_retryable_status_codes():
 def test_retry_after_invalid_or_missing_is_none():
     assert retry_after_seconds(_http_error(429)) is None
     assert retry_after_seconds(_http_error(429, {"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"})) is None
+
+
+def test_attempts_per_provider():
+    assert attempts_for("groq") == 4
+    assert attempts_for("ollama") == 2  # one retry only
+    assert attempts_for("something-new") == 4  # default
