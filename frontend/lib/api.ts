@@ -34,7 +34,6 @@ export interface ModelDetail {
     /** null for rows that failed (status is not "ok"). */
     correctness_score: number | null;
     latency_ms: number | null;
-    cost_per_query: number;
     status: "ok" | "error" | "judge_error";
     error_message: string | null;
   }[];

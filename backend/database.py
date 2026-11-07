@@ -63,7 +63,6 @@ def init_db() -> None:
                 model_answer       TEXT,
                 correctness_score  REAL,
                 latency_ms         REAL,
-                cost_per_query     REAL DEFAULT 0.0,
                 scored_at          TEXT DEFAULT (datetime('now')),
                 status             TEXT NOT NULL DEFAULT 'ok',  -- 'ok' | 'error' | 'judge_error'
                 error_message      TEXT
@@ -84,6 +83,13 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "error_message" not in cols:
         conn.execute("ALTER TABLE results ADD COLUMN error_message TEXT")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_results_status ON results(status)")
+
+    if "cost_per_query" in cols:
+        # Cost tracking was removed. The column has a default, so a failed drop is harmless.
+        try:
+            conn.execute("ALTER TABLE results DROP COLUMN cost_per_query")
+        except sqlite3.OperationalError:
+            pass
 
     run_cols = {row["name"] for row in conn.execute("PRAGMA table_info(runs)")}
     if "repetitions" not in run_cols:
@@ -178,7 +184,6 @@ def insert_result(
     model_answer: str | None,
     correctness_score: float | None,
     latency_ms: float | None,
-    cost_per_query: float = 0.0,
     status: str = "ok",
     error_message: str | None = None,
 ) -> None:
@@ -191,10 +196,10 @@ def insert_result(
         conn.execute(
             """INSERT INTO results
                (run_id, model_id, task_id, run_index, model_answer,
-                correctness_score, latency_ms, cost_per_query, status, error_message)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                correctness_score, latency_ms, status, error_message)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (run_id, model_id, task_id, run_index, model_answer,
-             correctness_score, latency_ms, cost_per_query, status, error_message),
+             correctness_score, latency_ms, status, error_message),
         )
 
 
@@ -317,7 +322,7 @@ def get_model_detail(model_id: str, scope: Scope = "all") -> dict[str, Any]:
         task_rows = conn.execute(
             f"""SELECT r.task_id, t.category, t.prompt, t.reference_answer,
                        r.run_id, r.run_index, r.model_answer,
-                       r.correctness_score, r.latency_ms, r.cost_per_query,
+                       r.correctness_score, r.latency_ms,
                        r.status, r.error_message
                 FROM results r JOIN tasks t ON t.id = r.task_id
                 WHERE r.model_id = ? {scope_sql}

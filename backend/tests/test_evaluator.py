@@ -29,7 +29,7 @@ class FakeModel:
         t["active"][self.provider] -= 1
         if self.fail:
             raise self.fail
-        return ModelResponse(text="answer", latency_ms=5.0, cost_usd=0.0, model_id=self.model_id)
+        return ModelResponse(text="answer", latency_ms=5.0, model_id=self.model_id)
 
 
 @pytest.fixture

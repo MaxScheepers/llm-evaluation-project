@@ -22,7 +22,7 @@ def tmp_db(tmp_path, monkeypatch):
 
 def _add(run_id, idx, score, latency, status="ok", model_id="m1"):
     db.insert_result(run_id, model_id, "t1", idx, "ans" if status != "error" else None,
-                     score, latency, 0.0, status=status)
+                     score, latency, status=status)
 
 
 def _run(reps, status="completed"):
@@ -50,6 +50,8 @@ def test_migration_adds_status_to_old_table(tmp_path, monkeypatch):
     db.init_db()
     with db.get_connection() as c:
         assert c.execute("SELECT status FROM results").fetchone()["status"] == "ok"
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(results)")}
+    assert "cost_per_query" not in cols  # removed feature, dropped from old databases
 
 
 def test_init_db_twice_is_safe(tmp_db):

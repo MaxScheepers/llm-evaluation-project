@@ -83,7 +83,7 @@ async def _evaluate_single(
         log.error("model=%s  task=%s  rep=%d — %s", model.model_id, task["id"], run_index, exc)
         insert_result(
             **base, model_answer=None, correctness_score=None, latency_ms=None,
-            cost_per_query=0.0, status="error", error_message=f"{type(exc).__name__}: {exc}",
+            status="error", error_message=f"{type(exc).__name__}: {exc}",
         )
         return
 
@@ -101,14 +101,14 @@ async def _evaluate_single(
         log.error("scoring failed model=%s  task=%s  rep=%d — %s", model.model_id, task["id"], run_index, exc)
         insert_result(
             **base, model_answer=response.text, correctness_score=None,
-            latency_ms=response.latency_ms, cost_per_query=response.cost_usd,
+            latency_ms=response.latency_ms,
             status=status, error_message=f"{type(exc).__name__}: {exc}",
         )
         return
 
     insert_result(
         **base, model_answer=response.text, correctness_score=correctness,
-        latency_ms=response.latency_ms, cost_per_query=response.cost_usd,
+        latency_ms=response.latency_ms,
     )
     log.info(
         "%-30s  task=%-15s  rep=%d  score=%.2f  latency=%dms",

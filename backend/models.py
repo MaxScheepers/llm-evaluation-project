@@ -1,6 +1,6 @@
 """
 Model connectors for Ollama (local) and Groq.
-Each connector exposes a uniform async interface: generate(prompt) -> (text, latency_ms, cost).
+Each connector exposes a uniform async interface: generate(prompt) -> (text, latency_ms).
 """
 
 import asyncio
@@ -17,23 +17,10 @@ load_dotenv()
 
 log = logging.getLogger("models")
 
-# ---------------------------------------------------------------------------
-# Pricing (USD per 1M tokens) — used for rough cost estimation on cloud models.
-# Update these if the providers change their pricing.
-# ---------------------------------------------------------------------------
-_GROQ_PRICING: dict[str, dict[str, float]] = {
-    "llama3-8b-8192":        {"input": 0.05,  "output": 0.08},
-    "llama-3.1-8b-instant":  {"input": 0.05,  "output": 0.08},
-    "mixtral-8x7b-32768":    {"input": 0.24,  "output": 0.24},
-    "gemma2-9b-it":          {"input": 0.20,  "output": 0.20},
-}
-
-
 @dataclass
 class ModelResponse:
     text: str
     latency_ms: float
-    cost_usd: float = 0.0
     model_id: str = ""
 
 
@@ -73,7 +60,6 @@ class OllamaModel(BaseModel):
         return ModelResponse(
             text=data.get("response", "").strip(),
             latency_ms=latency_ms,
-            cost_usd=0.0,
             model_id=self.model_id,
         )
 
@@ -106,15 +92,7 @@ class GroqModel(BaseModel):
 
         text = response.choices[0].message.content.strip()
 
-        # Estimate cost
-        pricing = _GROQ_PRICING.get(self.groq_model_name, {"input": 0.0, "output": 0.0})
-        usage = response.usage
-        cost = (
-            usage.prompt_tokens * pricing["input"] / 1_000_000
-            + usage.completion_tokens * pricing["output"] / 1_000_000
-        )
-
-        return ModelResponse(text=text, latency_ms=latency_ms, cost_usd=cost, model_id=self.model_id)
+        return ModelResponse(text=text, latency_ms=latency_ms, model_id=self.model_id)
 
 
 # ---------------------------------------------------------------------------
