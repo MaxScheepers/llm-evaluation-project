@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import asyncio
+import threading
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -52,6 +53,11 @@ def exact_match(reference: str, model_answer: str) -> float:
 # Embedding similarity
 # ---------------------------------------------------------------------------
 
+# Embedding runs in worker threads (see score()). One call at a time: it keeps CPU use
+# predictable and makes the first model load happen only once.
+_embed_lock = threading.Lock()
+
+
 @lru_cache(maxsize=1)
 def _get_embedder() -> SentenceTransformer:
     return SentenceTransformer("all-MiniLM-L6-v2")
@@ -66,8 +72,9 @@ def _cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
 
 def embedding_similarity(reference: str, model_answer: str) -> float:
     """Cosine similarity between sentence embeddings, scaled to 0–5."""
-    embedder = _get_embedder()
-    vecs = embedder.encode([reference, model_answer])
+    with _embed_lock:
+        embedder = _get_embedder()
+        vecs = embedder.encode([reference, model_answer])
     sim = _cosine_similarity(vecs[0], vecs[1])
     # sim is in [-1, 1]; clamp to [0, 1] then scale
     sim_clamped = max(0.0, sim)
@@ -158,7 +165,8 @@ async def score(
     if method == "exact_match":
         return exact_match(reference, model_answer)
     elif method == "embedding_similarity":
-        return embedding_similarity(reference, model_answer)
+        # CPU-bound and synchronous: run it off the event loop so other calls keep going.
+        return await asyncio.to_thread(embedding_similarity, reference, model_answer)
     elif method == "llm_judge":
         return await llm_judge(question, reference, model_answer)
     else:

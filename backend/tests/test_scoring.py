@@ -7,6 +7,7 @@ No real embedding model and no network calls:
 """
 
 import asyncio
+import threading
 import types
 
 import numpy as np
@@ -235,6 +236,19 @@ def test_score_routes_exact_match():
 def test_score_routes_embedding_similarity(monkeypatch):
     monkeypatch.setattr(scoring, "_get_embedder", lambda: FakeEmbedder({"x": [1.0, 0.0]}))
     assert asyncio.run(scoring.score("embedding_similarity", "q", "x", "x")) == pytest.approx(5.0)
+
+
+def test_embedding_scoring_runs_off_the_event_loop_thread(monkeypatch):
+    seen = {}
+
+    class ThreadRecordingEmbedder(FakeEmbedder):
+        def encode(self, texts):
+            seen["thread"] = threading.current_thread()
+            return super().encode(texts)
+
+    monkeypatch.setattr(scoring, "_get_embedder", lambda: ThreadRecordingEmbedder({"x": [1.0, 0.0]}))
+    asyncio.run(scoring.score("embedding_similarity", "q", "x", "x"))
+    assert seen["thread"] is not threading.main_thread()
 
 
 def test_score_routes_llm_judge(monkeypatch):
