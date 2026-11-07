@@ -36,6 +36,10 @@ class BaseModel(ABC):
     async def generate(self, prompt: str) -> ModelResponse:
         ...
 
+    async def warm_up(self) -> None:
+        """Prepare the model before a run (e.g. load it into memory). Default: nothing."""
+        return None
+
 
 # ---------------------------------------------------------------------------
 # Ollama (local)
@@ -65,6 +69,15 @@ class OllamaModel(BaseModel):
             latency_ms=latency_ms,
             model_id=self.model_id,
         )
+
+    async def warm_up(self) -> None:
+        """Load the model into memory with a one-token request, so the first real call
+        does not include the load time in its latency."""
+        payload = {"model": self.ollama_model_name, "prompt": "ok", "stream": False,
+                   "options": {"num_predict": 1}}
+        async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT_S) as client:
+            resp = await client.post(f"{self.base_url}/api/generate", json=payload)
+            resp.raise_for_status()
 
 
 # ---------------------------------------------------------------------------

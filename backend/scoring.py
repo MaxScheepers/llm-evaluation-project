@@ -115,6 +115,21 @@ async def _ollama_judge_call(prompt: str) -> str:
         return resp.json()["message"]["content"]
 
 
+async def warm_up_judge() -> None:
+    """Load the judge model into memory with a one-token request (it then stays loaded)."""
+    base_url = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
+    payload = {
+        "model": JUDGE_MODEL,
+        "messages": [{"role": "user", "content": "ok"}],
+        "stream": False,
+        "keep_alive": "30m",
+        "options": {"num_predict": 1},
+    }
+    async with httpx.AsyncClient(timeout=JUDGE_TIMEOUT_S) as client:
+        resp = await client.post(f"{base_url}/api/chat", json=payload)
+        resp.raise_for_status()
+
+
 async def llm_judge(question: str, reference: str, model_answer: str) -> float:
     """
     Use a local Ollama LLM to score the answer. Returns the average of

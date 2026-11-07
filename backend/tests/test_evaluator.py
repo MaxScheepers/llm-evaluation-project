@@ -177,3 +177,67 @@ def test_ollama_gets_two_attempts_and_groq_four(monkeypatch, tracker, rows):
     asyncio.run(go())
     assert tracker["calls"] == {"o": 2, "g": 4}
     assert [r["status"] for r in rows] == ["error", "error"]
+
+
+class WarmModel:
+    def __init__(self, model_id, calls, provider="ollama", fail=None):
+        self.model_id = model_id
+        self.provider = provider
+        self.calls = calls
+        self.fail = fail
+
+    async def warm_up(self):
+        self.calls.append(self.model_id)
+        if self.fail:
+            raise self.fail
+
+
+def _patch_judge_warm_up(monkeypatch, calls):
+    async def fake_judge():
+        calls.append("judge")
+
+    monkeypatch.setattr(evaluator, "warm_up_judge", fake_judge)
+
+
+def test_warm_up_loads_first_local_model_then_judge(monkeypatch):
+    calls = []
+    _patch_judge_warm_up(monkeypatch, calls)
+    asyncio.run(evaluator._warm_up([WarmModel("a", calls), WarmModel("b", calls)], include_judge=True))
+    assert calls == ["a", "judge"]  # "b" is skipped: loading it would evict "a" on 16 GB
+
+
+def test_warm_up_ignores_cloud_models(monkeypatch):
+    calls = []
+    _patch_judge_warm_up(monkeypatch, calls)
+    models = [WarmModel("g", calls, provider="groq"), WarmModel("o", calls)]
+    asyncio.run(evaluator._warm_up(models, include_judge=False))
+    assert calls == ["o"]
+
+
+def test_warm_up_skips_judge_when_not_needed(monkeypatch):
+    calls = []
+    _patch_judge_warm_up(monkeypatch, calls)
+    asyncio.run(evaluator._warm_up([WarmModel("a", calls)], include_judge=False))
+    assert calls == ["a"]
+
+
+def test_warm_up_failure_is_ignored_and_the_judge_still_loads(monkeypatch):
+    calls = []
+    _patch_judge_warm_up(monkeypatch, calls)
+    models = [WarmModel("a", calls, fail=RuntimeError("ollama down"))]
+    asyncio.run(evaluator._warm_up(models, include_judge=True))
+    assert calls == ["a", "judge"]
+
+
+def test_models_without_warm_up_do_nothing():
+    from models import BaseModel
+
+    class Plain(BaseModel):
+        model_id = "p"
+        provider = "groq"
+        model_type = "cloud"
+
+        async def generate(self, prompt):
+            raise AssertionError("not used")
+
+    asyncio.run(Plain().warm_up())  # must not raise

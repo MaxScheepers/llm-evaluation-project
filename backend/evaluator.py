@@ -14,6 +14,7 @@ Flow:
 import asyncio
 import json
 import logging
+import time
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,7 @@ from database import (
 )
 from models import BaseModel, build_default_models
 from retry import attempts_for, with_retry
-from scoring import JudgeError, score
+from scoring import JudgeError, score, warm_up_judge
 
 TASKS_PATH = Path(__file__).parent.parent / "data" / "tasks.json"
 REPETITIONS = 3        # number of times each task is run per model
@@ -119,6 +120,27 @@ async def _evaluate_single(
     )
 
 
+async def _warm_up(models: list[BaseModel], include_judge: bool) -> None:
+    """
+    Load the first local model and the judge before the run, so the first calls are not
+    slowed by model loading. Only the first Ollama model: on 16 GB, loading further models
+    would push the earlier ones out of memory again. A failure is logged and ignored: the
+    run still works, only the first latency may include the load time.
+    """
+    first_local = [m for m in models if m.provider == "ollama"][:1]
+    steps: list[tuple[str, Any]] = [(m.model_id, m.warm_up) for m in first_local]
+    if include_judge:
+        steps.append(("judge", warm_up_judge))
+    for name, step in steps:
+        started = time.perf_counter()
+        try:
+            await step()
+        except Exception as exc:
+            log.warning("warm-up of %s failed (%s: %s), continuing", name, type(exc).__name__, exc)
+        else:
+            log.info("warm-up of %s took %.1fs", name, time.perf_counter() - started)
+
+
 async def _score(task: dict[str, Any], model_answer: str) -> float:
     return await score(
         method=task["scoring_method"],
@@ -133,6 +155,7 @@ async def run_evaluation(
     limits: dict[str, int] | None = None,
     repetitions: int = REPETITIONS,
     tasks_per_category: int | None = TASKS_PER_CATEGORY,
+    warm_up: bool = True,
 ) -> int:
     """
     Run a full evaluation. Returns the run_id of the completed run.
@@ -142,6 +165,7 @@ async def run_evaluation(
         limits:               Max simultaneous calls per provider (default PROVIDER_LIMITS).
         repetitions:          How many times each task is run per model.
         tasks_per_category:   Max tasks per category (None = all).
+        warm_up:              Load local models and the judge before the run starts.
     """
     init_db()
 
@@ -166,15 +190,18 @@ async def run_evaluation(
     providers = {m.provider for m in models} | {JUDGE_PROVIDER}
     sems = {p: asyncio.Semaphore(effective.get(p, 1)) for p in providers}
 
-    # Build all coroutines upfront; asyncio.gather runs them under the per-provider semaphores
-    coros = [
-        _evaluate_single(model, task, run_id, rep, sems)
-        for model in models
-        for task in tasks
-        for rep in range(repetitions)
-    ]
-
     try:
+        if warm_up:
+            uses_judge = any(t["scoring_method"] == "llm_judge" for t in tasks)
+            await _warm_up(models, include_judge=uses_judge)
+        # Built after the warm-up: a run cancelled during it must not leave unawaited coroutines.
+        # asyncio.gather runs them under the per-provider semaphores.
+        coros = [
+            _evaluate_single(model, task, run_id, rep, sems)
+            for model in models
+            for task in tasks
+            for rep in range(repetitions)
+        ]
         await asyncio.gather(*coros)
         finish_run(run_id, "completed")
         log.info("Run #%d completed.", run_id)
