@@ -27,11 +27,18 @@ from database import (
     init_db,
 )
 from models import BaseModel, build_default_models
+from retry import with_retry
 from scoring import JudgeError, score
 
 TASKS_PATH = Path(__file__).parent.parent / "data" / "tasks.json"
 REPETITIONS = 3        # number of times each task is run per model
 TASKS_PER_CATEGORY = 3  # max tasks per category per run (None = all)
+
+# Max simultaneous calls per provider. Groq: 1000 OTPM rate limit. Ollama: one local
+# model at a time, because test models and the judge share 16 GB of memory.
+PROVIDER_LIMITS: dict[str, int] = {"groq": 1, "ollama": 1}
+# The judge runs on Ollama, so judge calls share the Ollama limit.
+JUDGE_PROVIDER = "ollama"
 
 log = logging.getLogger("evaluator")
 
@@ -59,54 +66,68 @@ async def _evaluate_single(
     task: dict[str, Any],
     run_id: int,
     run_index: int,
-    sem: asyncio.Semaphore,
+    sems: dict[str, asyncio.Semaphore],
 ) -> None:
-    """Run one model on one task (one repetition) with concurrency control."""
-    async with sem:
-        base = dict(run_id=run_id, model_id=model.model_id, task_id=task["id"], run_index=run_index)
+    """Run one model on one task (one repetition). Concurrency is limited per provider."""
+    base = dict(run_id=run_id, model_id=model.model_id, task_id=task["id"], run_index=run_index)
 
-        # 1. Model call. A failure here is an 'error' row: no answer, nothing measured.
-        try:
-            response = await model.generate(task["prompt"])
-        except Exception as exc:
-            log.error("model=%s  task=%s  rep=%d — %s", model.model_id, task["id"], run_index, exc)
-            insert_result(
-                **base, model_answer=None, correctness_score=None, latency_ms=None,
-                cost_per_query=0.0, status="error", error_message=f"{type(exc).__name__}: {exc}",
+    # 1. Model call, under its provider's limit. A failure (after retries) is an
+    #    'error' row: no answer, nothing measured.
+    try:
+        async with sems[model.provider]:
+            response = await with_retry(
+                lambda: model.generate(task["prompt"]),
+                label=f"{model.model_id} task={task['id']}",
             )
-            return
-
-        # 2. Scoring. The answer is valid even if scoring fails, so keep it.
-        try:
-            correctness = await score(
-                method=task["scoring_method"],
-                question=task["prompt"],
-                reference=task["reference_answer"],
-                model_answer=response.text,
-            )
-        except Exception as exc:
-            status = "judge_error" if isinstance(exc, JudgeError) else "error"
-            log.error("scoring failed model=%s  task=%s  rep=%d — %s", model.model_id, task["id"], run_index, exc)
-            insert_result(
-                **base, model_answer=response.text, correctness_score=None,
-                latency_ms=response.latency_ms, cost_per_query=response.cost_usd,
-                status=status, error_message=f"{type(exc).__name__}: {exc}",
-            )
-            return
-
+    except Exception as exc:
+        log.error("model=%s  task=%s  rep=%d — %s", model.model_id, task["id"], run_index, exc)
         insert_result(
-            **base, model_answer=response.text, correctness_score=correctness,
+            **base, model_answer=None, correctness_score=None, latency_ms=None,
+            cost_per_query=0.0, status="error", error_message=f"{type(exc).__name__}: {exc}",
+        )
+        return
+
+    # 2. Scoring. The answer is valid even if scoring fails, so keep it.
+    #    The judge runs on Ollama and takes an Ollama slot. The model slot above is
+    #    already released, so slots are never held while waiting for another one.
+    try:
+        if task["scoring_method"] == "llm_judge":
+            async with sems[JUDGE_PROVIDER]:
+                correctness = await _score(task, response.text)
+        else:
+            correctness = await _score(task, response.text)
+    except Exception as exc:
+        status = "judge_error" if isinstance(exc, JudgeError) else "error"
+        log.error("scoring failed model=%s  task=%s  rep=%d — %s", model.model_id, task["id"], run_index, exc)
+        insert_result(
+            **base, model_answer=response.text, correctness_score=None,
             latency_ms=response.latency_ms, cost_per_query=response.cost_usd,
+            status=status, error_message=f"{type(exc).__name__}: {exc}",
         )
-        log.info(
-            "%-30s  task=%-15s  rep=%d  score=%.2f  latency=%dms",
-            model.model_id, task["id"], run_index, correctness, response.latency_ms,
-        )
+        return
+
+    insert_result(
+        **base, model_answer=response.text, correctness_score=correctness,
+        latency_ms=response.latency_ms, cost_per_query=response.cost_usd,
+    )
+    log.info(
+        "%-30s  task=%-15s  rep=%d  score=%.2f  latency=%dms",
+        model.model_id, task["id"], run_index, correctness, response.latency_ms,
+    )
+
+
+async def _score(task: dict[str, Any], model_answer: str) -> float:
+    return await score(
+        method=task["scoring_method"],
+        question=task["prompt"],
+        reference=task["reference_answer"],
+        model_answer=model_answer,
+    )
 
 
 async def run_evaluation(
     models: list[BaseModel] | None = None,
-    max_concurrent: int = 4,
+    limits: dict[str, int] | None = None,
     repetitions: int = REPETITIONS,
     tasks_per_category: int | None = TASKS_PER_CATEGORY,
 ) -> int:
@@ -115,7 +136,7 @@ async def run_evaluation(
 
     Args:
         models:               Override the default model list (useful for testing).
-        max_concurrent:       Maximum simultaneous model API calls.
+        limits:               Max simultaneous calls per provider (default PROVIDER_LIMITS).
         repetitions:          How many times each task is run per model.
         tasks_per_category:   Max tasks per category (None = all).
     """
@@ -137,11 +158,14 @@ async def run_evaluation(
     run_id = create_run()
     log.info("Run #%d started — %d models × %d tasks × %d reps", run_id, len(models), len(tasks), repetitions)
 
-    sem = asyncio.Semaphore(max_concurrent)
+    # One semaphore per provider. Unknown providers get 1 slot.
+    effective = {**PROVIDER_LIMITS, **(limits or {})}
+    providers = {m.provider for m in models} | {JUDGE_PROVIDER}
+    sems = {p: asyncio.Semaphore(effective.get(p, 1)) for p in providers}
 
-    # Build all coroutines upfront; asyncio.gather runs them with the semaphore
+    # Build all coroutines upfront; asyncio.gather runs them under the per-provider semaphores
     coros = [
-        _evaluate_single(model, task, run_id, rep, sem)
+        _evaluate_single(model, task, run_id, rep, sems)
         for model in models
         for task in tasks
         for rep in range(repetitions)

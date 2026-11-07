@@ -56,7 +56,7 @@ Open `.env` and add your keys:
 GROQ_API_KEY=your_key_here
 ```
 
-The key is optional. The evaluator skips Groq models if it is missing. The `llm_judge` scoring method uses a local Ollama model (`qwen2.5:14b`, override with `JUDGE_MODEL`). If the judge call fails there is no fallback: the result is stored with `status='judge_error'` and excluded from statistics.
+The key is optional. The evaluator skips Groq models if it is missing. The `llm_judge` scoring method uses a local Ollama model (`qwen2.5:7b`, override with `JUDGE_MODEL`). The judge model must not be one of the tested models. If the judge call fails there is no fallback: the result is stored with `status='judge_error'` and excluded from statistics.
 
 Get a free key at:
 - Groq: [console.groq.com](https://console.groq.com/keys)
@@ -72,8 +72,7 @@ ollama serve &   # start server in background (or in a separate terminal)
 
 ollama pull llama3.1:8b
 ollama pull mistral:7b
-ollama pull qwen2.5:7b
-ollama pull qwen2.5:14b   # judge model, ~9 GB
+ollama pull qwen2.5:7b    # judge model, not tested itself
 ```
 
 Each model is 4–5 GB. This only needs to happen once — they are cached on disk after the first pull.

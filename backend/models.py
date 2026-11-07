@@ -128,8 +128,9 @@ def build_default_models() -> list[BaseModel]:
     """
     models: list[BaseModel] = []
 
-    # Local models via Ollama
-    for ollama_name in ["llama3.1:8b", "mistral:7b", "qwen2.5:7b"]:
+    # Local models via Ollama. qwen2.5:7b is the judge (scoring.JUDGE_MODEL) and must
+    # stay out of this list: a model must not grade itself.
+    for ollama_name in ["llama3.1:8b", "mistral:7b"]:
         models.append(OllamaModel(ollama_name))
 
     # Cloud models (skip if key missing)

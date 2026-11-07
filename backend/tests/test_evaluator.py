@@ -1,0 +1,144 @@
+"""
+Tests for per-provider concurrency and result status in evaluator.py.
+Fake models and fake scoring only: no network, no database.
+"""
+
+import asyncio
+
+import pytest
+
+import evaluator
+from models import ModelResponse
+from scoring import JudgeError
+
+
+class FakeModel:
+    def __init__(self, model_id, provider, tracker, fail=None):
+        self.model_id = model_id
+        self.provider = provider
+        self.model_type = "cloud" if provider == "groq" else "local"
+        self.tracker = tracker
+        self.fail = fail
+
+    async def generate(self, prompt):
+        t = self.tracker
+        t["active"][self.provider] = t["active"].get(self.provider, 0) + 1
+        t["max"][self.provider] = max(t["max"].get(self.provider, 0), t["active"][self.provider])
+        t["max_total"] = max(t.get("max_total", 0), sum(t["active"].values()))
+        await asyncio.sleep(0.01)
+        t["active"][self.provider] -= 1
+        if self.fail:
+            raise self.fail
+        return ModelResponse(text="answer", latency_ms=5.0, cost_usd=0.0, model_id=self.model_id)
+
+
+@pytest.fixture
+def tracker():
+    return {"active": {}, "max": {}}
+
+
+@pytest.fixture
+def rows(monkeypatch):
+    stored = []
+    monkeypatch.setattr(evaluator, "insert_result", lambda **kw: stored.append(kw))
+    return stored
+
+
+TASK = {"id": "t1", "prompt": "p", "reference_answer": "r", "scoring_method": "exact_match"}
+
+
+def test_provider_limit_is_respected(monkeypatch, tracker, rows):
+    async def fake_score(**kw):
+        return 5.0
+
+    monkeypatch.setattr(evaluator, "score", fake_score)
+    sems_holder = {}
+
+    async def go():
+        sems_holder.update({p: asyncio.Semaphore(n) for p, n in {"groq": 1, "ollama": 2}.items()})
+        models = [FakeModel("g", "groq", tracker), FakeModel("o", "ollama", tracker)]
+        await asyncio.gather(*[
+            evaluator._evaluate_single(m, TASK, 1, i, sems_holder) for m in models for i in range(6)
+        ])
+
+    asyncio.run(go())
+    assert tracker["max"]["groq"] == 1
+    assert tracker["max"]["ollama"] == 2
+    assert len(rows) == 12
+    # insert_result defaults status to "ok", so success rows carry no explicit status
+    assert all(r.get("status", "ok") == "ok" for r in rows)
+
+
+def test_providers_run_in_parallel_to_each_other(monkeypatch, tracker, rows):
+    async def fake_score(**kw):
+        return 5.0
+
+    monkeypatch.setattr(evaluator, "score", fake_score)
+
+    async def go():
+        sems = {"groq": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
+        models = [FakeModel("g", "groq", tracker), FakeModel("o", "ollama", tracker)]
+        await asyncio.gather(*[evaluator._evaluate_single(m, TASK, 1, i, sems) for m in models for i in range(4)])
+
+    asyncio.run(go())
+    # Each provider is capped at 1, but both run at once: total concurrency reaches 2.
+    assert tracker["max"] == {"groq": 1, "ollama": 1}
+    assert tracker["max_total"] == 2
+
+
+def test_model_failure_is_stored_as_error_row(monkeypatch, tracker, rows):
+    async def fake_score(**kw):
+        return 5.0
+
+    monkeypatch.setattr(evaluator, "score", fake_score)
+
+    async def go():
+        sems = {"groq": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
+        m = FakeModel("g", "groq", tracker, fail=ValueError("bad request"))
+        await evaluator._evaluate_single(m, TASK, 1, 0, sems)
+
+    asyncio.run(go())
+    row = rows[0]
+    assert row["status"] == "error"
+    assert row["correctness_score"] is None and row["latency_ms"] is None
+    assert "bad request" in row["error_message"]
+
+
+def test_judge_failure_keeps_answer_and_marks_judge_error(monkeypatch, tracker, rows):
+    async def fake_score(**kw):
+        raise JudgeError("timeout")
+
+    monkeypatch.setattr(evaluator, "score", fake_score)
+    task = {**TASK, "scoring_method": "llm_judge"}
+
+    async def go():
+        sems = {"groq": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
+        await evaluator._evaluate_single(FakeModel("g", "groq", tracker), task, 1, 0, sems)
+
+    asyncio.run(go())
+    row = rows[0]
+    assert row["status"] == "judge_error"
+    assert row["model_answer"] == "answer"
+    assert row["latency_ms"] == 5.0
+    assert row["correctness_score"] is None
+
+
+def test_judge_shares_the_ollama_limit_with_local_models(monkeypatch, tracker, rows):
+    """A judge call must wait while a local model holds the only Ollama slot."""
+    judge_started_while_busy = {"flag": False}
+
+    async def fake_score(**kw):
+        if tracker["active"].get("ollama"):
+            judge_started_while_busy["flag"] = True
+        return 4.0
+
+    monkeypatch.setattr(evaluator, "score", fake_score)
+    task = {**TASK, "scoring_method": "llm_judge"}
+
+    async def go():
+        sems = {"groq": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
+        models = [FakeModel("g", "groq", tracker), FakeModel("o", "ollama", tracker)]
+        await asyncio.gather(*[evaluator._evaluate_single(m, task, 1, i, sems) for m in models for i in range(4)])
+
+    asyncio.run(go())
+    assert not judge_started_while_busy["flag"]

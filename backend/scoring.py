@@ -20,6 +20,8 @@ import httpx
 import numpy as np
 from sentence_transformers import SentenceTransformer
 
+from retry import with_retry
+
 log = logging.getLogger("scoring")
 
 
@@ -77,8 +79,8 @@ def embedding_similarity(reference: str, model_answer: str) -> float:
 # ---------------------------------------------------------------------------
 
 # Local Ollama model used as judge. Must NOT be one of the models under test
-# (a model family judging itself is biased). Pull with: ollama pull qwen2.5:14b
-JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "qwen2.5:14b")
+# (a model family judging itself is biased). Pull with: ollama pull qwen2.5:7b
+JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "qwen2.5:7b")
 
 # Cold-loading a 14B model can take a while; generation itself is a few seconds.
 JUDGE_TIMEOUT_S = 180.0
@@ -120,7 +122,7 @@ async def llm_judge(question: str, reference: str, model_answer: str) -> float:
     )
 
     try:
-        raw = (await _ollama_judge_call(prompt)).strip()
+        raw = (await with_retry(lambda: _ollama_judge_call(prompt), label="judge")).strip()
 
         # Strip markdown code fences if present
         raw = re.sub(r"^```(?:json)?\s*", "", raw)
