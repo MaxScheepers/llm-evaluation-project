@@ -16,12 +16,12 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 import database as db
-from evaluator import run_evaluation
+from evaluator import plan_run, run_evaluation
 from models import build_default_models
 
 logging.basicConfig(
@@ -115,6 +115,15 @@ async def trigger_run(config: RunConfig = RunConfig()) -> dict[str, str]:
     _active_run_id = -1
     _active_task = asyncio.create_task(_run_evaluation_bg(config))
     return {"status": "started", "message": "Evaluation run triggered. Poll /runs for progress."}
+
+
+@app.get("/run/plan", response_model=dict[str, Any])
+async def get_run_plan(
+    repetitions: int = Query(default=1, ge=1, le=5),
+    tasks_per_category: int = Query(default=3, ge=1, le=10),
+) -> dict[str, Any]:
+    """What a run with these settings would do: models, task count, evaluations, judge calls."""
+    return plan_run(build_default_models(), repetitions, tasks_per_category)
 
 
 @app.post("/run/cancel", status_code=200)

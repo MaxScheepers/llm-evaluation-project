@@ -52,6 +52,15 @@ export interface RunConfig {
   tasks_per_category: number;
 }
 
+export interface RunPlan {
+  models: { model_id: string; provider: string; type: "local" | "cloud" }[];
+  categories: string[];
+  tasks: number;
+  repetitions: number;
+  evaluations: number;
+  judge_calls: number;
+}
+
 export const api = {
   leaderboard: (scope: Scope): Promise<ModelRow[]> =>
     fetch(`${BASE}/results?scope=${scope}`).then((r) => r.json()),
@@ -64,6 +73,14 @@ export const api = {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(config),
+    }),
+
+  runPlan: (config: RunConfig): Promise<RunPlan> =>
+    fetch(
+      `${BASE}/run/plan?repetitions=${config.repetitions}&tasks_per_category=${config.tasks_per_category}`,
+    ).then((r) => {
+      if (!r.ok) throw new Error(`plan request failed: ${r.status}`);
+      return r.json();
     }),
 
   cancelRun: (): Promise<Response> =>

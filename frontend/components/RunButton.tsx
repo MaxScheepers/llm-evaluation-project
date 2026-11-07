@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, Run, RunConfig } from "@/lib/api";
+import { api, Run, RunConfig, RunPlan } from "@/lib/api";
 
 interface Props {
   onRunStart: () => void;
@@ -13,6 +13,8 @@ export default function RunButton({ onRunStart, onRunComplete }: Props) {
   const [showModal, setShowModal] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [config, setConfig] = useState<RunConfig>({ repetitions: 1, tasks_per_category: 3 });
+  const [plan, setPlan] = useState<RunPlan | null>(null);
+  const [planError, setPlanError] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const stopPolling = useCallback(() => {
@@ -71,7 +73,24 @@ export default function RunButton({ onRunStart, onRunComplete }: Props) {
     }
   };
 
-  const estimatedEvaluations = config.repetitions * config.tasks_per_category * 3;
+  // The estimate comes from the backend, so it uses the real model and task lists.
+  useEffect(() => {
+    if (!showModal) return;
+    let stale = false;
+    setPlan(null);
+    setPlanError(false);
+    api
+      .runPlan(config)
+      .then((p) => {
+        if (!stale) setPlan(p);
+      })
+      .catch(() => {
+        if (!stale) setPlanError(true);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [showModal, config]);
 
   return (
     <>
@@ -159,10 +178,21 @@ export default function RunButton({ onRunStart, onRunComplete }: Props) {
 
             {/* Estimate */}
             <div className="rounded-lg bg-gray-800 px-4 py-3 mb-6 text-sm">
-              <span className="text-white font-medium">~{estimatedEvaluations} evaluations</span>
-              <span className="text-gray-500 ml-2">
-                3 models × {config.tasks_per_category} tasks × {config.repetitions} reps
-              </span>
+              {plan ? (
+                <>
+                  <span className="text-white font-medium">~{plan.evaluations} evaluations</span>
+                  <span className="text-gray-500 ml-2">
+                    {plan.models.length} models × {plan.tasks} tasks × {plan.repetitions} reps
+                  </span>
+                  <p className="text-xs text-gray-500 mt-1">
+                    {plan.judge_calls} of them are graded by the local judge model.
+                  </p>
+                </>
+              ) : (
+                <span className="text-gray-500">
+                  {planError ? "Estimate unavailable (backend not reachable?)" : "Calculating estimate…"}
+                </span>
+              )}
             </div>
 
             {/* Action buttons */}

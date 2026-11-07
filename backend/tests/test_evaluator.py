@@ -241,3 +241,52 @@ def test_models_without_warm_up_do_nothing():
             raise AssertionError("not used")
 
     asyncio.run(Plain().warm_up())  # must not raise
+
+
+def _plan_tasks():
+    tasks = []
+    for cat in ("a", "b"):
+        for i in range(3):
+            method = "llm_judge" if i < 2 else "exact_match"
+            tasks.append({"id": f"{cat}{i}", "category": cat, "scoring_method": method})
+    return tasks
+
+
+def test_plan_run_counts_evaluations_and_judge_calls(monkeypatch, tracker):
+    monkeypatch.setattr(evaluator, "load_tasks", _plan_tasks)
+    models = [FakeModel("g", "groq", tracker), FakeModel("o", "ollama", tracker)]
+    plan = evaluator.plan_run(models, repetitions=3, tasks_per_category=2)
+    # 2 categories x 2 tasks (both llm_judge) = 4 tasks
+    assert plan["tasks"] == 4
+    assert plan["categories"] == ["a", "b"]
+    assert plan["evaluations"] == 2 * 4 * 3
+    assert plan["judge_calls"] == 2 * 4 * 3
+    assert [m["provider"] for m in plan["models"]] == ["groq", "ollama"]
+
+
+def test_plan_run_without_limit_uses_all_tasks(monkeypatch, tracker):
+    monkeypatch.setattr(evaluator, "load_tasks", _plan_tasks)
+    plan = evaluator.plan_run([FakeModel("g", "groq", tracker)], repetitions=1, tasks_per_category=None)
+    assert plan["tasks"] == 6
+    assert plan["judge_calls"] == 4  # 2 of 3 tasks per category use the judge
+
+
+def test_plan_run_picks_the_same_tasks_as_the_run(monkeypatch, tracker):
+    """Tasks are limited after sorting by (category, id), like database.get_all_tasks()."""
+    unsorted = [
+        {"id": "z", "category": "a", "scoring_method": "exact_match"},
+        {"id": "b", "category": "a", "scoring_method": "llm_judge"},
+    ]
+    monkeypatch.setattr(evaluator, "load_tasks", lambda: unsorted)
+    plan = evaluator.plan_run([FakeModel("g", "groq", tracker)], repetitions=1, tasks_per_category=1)
+    assert plan["judge_calls"] == 1  # "b" sorts before "z" and is the one that runs
+
+
+def test_tasks_removed_from_the_file_are_not_run_or_counted():
+    file_tasks = [{"id": "a1", "category": "a", "scoring_method": "exact_match"}]
+    db_tasks = [
+        {"id": "a1", "category": "a", "scoring_method": "exact_match"},
+        {"id": "old", "category": "a", "scoring_method": "llm_judge"},  # deleted from tasks.json
+    ]
+    selected = evaluator._select_run_tasks(file_tasks, db_tasks, None)
+    assert [t["id"] for t in selected] == ["a1"]

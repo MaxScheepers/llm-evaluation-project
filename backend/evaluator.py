@@ -150,6 +150,43 @@ async def _score(task: dict[str, Any], model_answer: str) -> float:
     )
 
 
+def _select_run_tasks(
+    file_tasks: list[dict[str, Any]],
+    db_tasks: list[dict[str, Any]],
+    n: int | None,
+) -> list[dict[str, Any]]:
+    """
+    The tasks a run uses. tasks.json is the source of truth: a task removed from the file
+    can still sit in the database (upsert never deletes), and is skipped here. Sorted by
+    (category, id) like database.get_all_tasks(), then limited per category.
+    """
+    current_ids = {t["id"] for t in file_tasks}
+    current = [t for t in db_tasks if t["id"] in current_ids]
+    return _limit_tasks(sorted(current, key=lambda t: (t["category"], t["id"])), n)
+
+
+def plan_run(
+    models: list[BaseModel],
+    repetitions: int,
+    tasks_per_category: int | None,
+) -> dict[str, Any]:
+    """
+    Describe what a run would do, without running it. Uses the same task order and
+    limit as run_evaluation, so the numbers match the real run.
+    """
+    file_tasks = load_tasks()
+    selected = _select_run_tasks(file_tasks, file_tasks, tasks_per_category)
+    judge_tasks = sum(1 for t in selected if t["scoring_method"] == "llm_judge")
+    return {
+        "models": [{"model_id": m.model_id, "provider": m.provider, "type": m.model_type} for m in models],
+        "categories": sorted({t["category"] for t in selected}),
+        "tasks": len(selected),
+        "repetitions": repetitions,
+        "evaluations": len(models) * len(selected) * repetitions,
+        "judge_calls": len(models) * judge_tasks * repetitions,
+    }
+
+
 async def run_evaluation(
     models: list[BaseModel] | None = None,
     limits: dict[str, int] | None = None,
@@ -179,8 +216,7 @@ async def run_evaluation(
     # Load and sync tasks (all tasks go into DB; run uses limited subset)
     raw_tasks = load_tasks()
     upsert_tasks(raw_tasks)
-    all_tasks = get_all_tasks()
-    tasks = _limit_tasks(all_tasks, tasks_per_category)
+    tasks = _select_run_tasks(raw_tasks, get_all_tasks(), tasks_per_category)
 
     run_id = create_run(repetitions)
     log.info("Run #%d started — %d models × %d tasks × %d reps", run_id, len(models), len(tasks), repetitions)
