@@ -152,12 +152,21 @@ def test_consistency_is_none_below_three_reps(tmp_db):
     assert row["consistency_in_score"] is False
 
 
-def test_overall_scales_up_without_consistency(tmp_db):
+def test_overall_equals_correctness_without_consistency(tmp_db):
     run = _run(1)
     _add_scores(run, [4.0], latency=1000.0)
     row = db.get_leaderboard("last")[0]
-    # latency score = 5 * (4000 / 5000) = 4.0 -> (0.6*4 + 0.2*4) / 0.8 = 4.0
     assert row["overall_score"] == pytest.approx(4.0, abs=1e-3)
+
+
+def test_latency_does_not_affect_overall_score(tmp_db):
+    db.upsert_model("m2", "m2", "ollama", "local")
+    run = _run(1)
+    _add_scores(run, [4.0], model_id="m1", latency=100.0)
+    _add_scores(run, [4.0], model_id="m2", latency=90000.0)
+    rows = {r["model_id"]: r for r in db.get_leaderboard("last")}
+    assert rows["m1"]["overall_score"] == rows["m2"]["overall_score"]
+    assert rows["m1"]["latency_ms"] == 100.0 and rows["m2"]["latency_ms"] == 90000.0
 
 
 def test_consistency_computed_with_three_reps(tmp_db):
@@ -167,8 +176,8 @@ def test_consistency_computed_with_three_reps(tmp_db):
     assert row["consistency_std"] == pytest.approx(0.8165, abs=1e-3)
     assert row["n_consistency_tasks"] == 1
     assert row["consistency_in_score"] is True
-    # 0.6*4 + 0.2*4 + 0.2*(5 - 0.8165)
-    assert row["overall_score"] == pytest.approx(4.037, abs=1e-3)
+    # 0.75*4 + 0.25*(5 - 0.8165)
+    assert row["overall_score"] == pytest.approx(4.046, abs=1e-3)
 
 
 def test_task_with_single_valid_rep_is_skipped_for_consistency(tmp_db):
@@ -202,5 +211,5 @@ def test_consistency_dropped_for_all_models_if_one_lacks_it(tmp_db):
     assert by_id["m1"]["consistency_std"] is not None
     assert by_id["m2"]["consistency_std"] is None
     assert all(r["consistency_in_score"] is False for r in rows)
-    # m1 is scored without consistency too: (0.6*4 + 0.2*4) / 0.8
+    # m1 is scored without consistency too: overall = correctness
     assert by_id["m1"]["overall_score"] == pytest.approx(4.0, abs=1e-3)

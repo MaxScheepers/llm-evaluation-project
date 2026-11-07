@@ -214,14 +214,14 @@ def _scope_clause(scope: str) -> str:
 
 def _overall_score(row: dict[str, Any], use_consistency: bool) -> float:
     """
-    Correctness 60%, latency 20% (inverted, capped at 5s), consistency 20%.
-    Without consistency the other two are scaled up to 100% (0.6/0.8, 0.2/0.8).
+    Correctness 75%, consistency 25% (5 minus the std, floored at 0).
+    Without consistency the overall score is the correctness alone (100%).
+    Latency is reported but deliberately not part of the score: local and cloud
+    latencies are not comparable (hardware, model load times).
     """
-    latency_score = 5.0 * max(0.0, (5000 - row["latency_ms"]) / 5000.0)
-    partial = 0.6 * row["correctness"] + 0.2 * latency_score
     if use_consistency:
-        return round(partial + 0.2 * (5.0 - min(row["consistency_std"], 5.0)), 3)
-    return round(partial / 0.8, 3)
+        return round(0.75 * row["correctness"] + 0.25 * (5.0 - min(row["consistency_std"], 5.0)), 3)
+    return round(row["correctness"], 3)
 
 
 def get_leaderboard(scope: Scope = "all") -> list[dict[str, Any]]:
@@ -233,7 +233,7 @@ def get_leaderboard(scope: Scope = "all") -> list[dict[str, Any]]:
     repetitions within one run, and only for runs with >= MIN_REPS_FOR_CONSISTENCY
     repetitions and tasks with >= 2 valid repetitions; otherwise it is None.
     Weights are the same for the whole table: if any model lacks a consistency
-    value, consistency is left out of every overall score.
+    value, consistency is left out of every overall score. Latency is not scored.
     """
     scope_sql = _scope_clause(scope)
     query = f"""

@@ -132,8 +132,8 @@ export default function RunButton({ onRunStart, onRunComplete }: Props) {
                 <span>5 — thorough</span>
               </div>
               <p className="text-xs text-gray-500 mt-2">
-                Consistency is only measured from 3 repetitions. Below that, the score uses
-                correctness and latency only.
+                Consistency is only measured from 3 repetitions. Below that, the score is
+                the correctness alone.
               </p>
             </div>
 

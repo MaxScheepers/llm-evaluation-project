@@ -42,8 +42,8 @@ function Leaderboard() {
         <div>
           <h2 className="text-2xl font-bold">Leaderboard</h2>
           <p className="text-sm text-gray-400 mt-1">
-            Models ranked by overall score (correctness 60%, latency 20%, consistency 20%).
-            Without consistency, correctness and latency are scaled up to 100%.
+            Models ranked by overall score (correctness 75%, consistency 25%). Without
+            consistency, the overall score is the correctness. Latency is shown for reference only.
           </p>
           <div className="mt-3 flex items-center gap-3">
             <ScopeToggle scope={scope} onChange={setScope} />
