@@ -3,7 +3,7 @@ Tests for scoring.py.
 
 No real embedding model and no network calls:
   - sentence-transformers is replaced by a fake embedder with fixed vectors.
-  - Groq is replaced by a fake client that returns canned responses.
+  - The Ollama judge call is replaced by a fake that returns canned responses.
 """
 
 import asyncio
@@ -29,31 +29,17 @@ class FakeEmbedder:
         return np.array([self.table[t] for t in texts], dtype=float)
 
 
-class FakeGroqClient:
-    """Mimics AsyncGroq.chat.completions.create. Returns `content` or raises `error`."""
+def _patch_judge(monkeypatch, content=None, error=None):
+    """Patch scoring._ollama_judge_call. Returns the list that records prompts."""
+    calls: list[str] = []
 
-    def __init__(self, content=None, error=None, calls=None):
-        self._content = content
-        self._error = error
-        self.calls = calls if calls is not None else []
-        self.chat = types.SimpleNamespace(completions=types.SimpleNamespace(create=self._create))
+    async def fake(prompt):
+        calls.append(prompt)
+        if error is not None:
+            raise error
+        return content
 
-    async def _create(self, **kwargs):
-        self.calls.append(kwargs)
-        if self._error is not None:
-            raise self._error
-        message = types.SimpleNamespace(content=self._content)
-        return types.SimpleNamespace(choices=[types.SimpleNamespace(message=message)])
-
-
-def _patch_groq(monkeypatch, content=None, error=None):
-    """Patch groq.AsyncGroq. Returns the list that records create() calls."""
-    calls: list[dict] = []
-
-    def factory(api_key):
-        return FakeGroqClient(content=content, error=error, calls=calls)
-
-    monkeypatch.setattr("groq.AsyncGroq", factory)
+    monkeypatch.setattr(scoring, "_ollama_judge_call", fake)
     return calls
 
 
@@ -157,35 +143,18 @@ def test_embedding_empty_strings_do_not_raise(monkeypatch):
 # llm_judge: fallback paths
 # ---------------------------------------------------------------------------
 
-def test_judge_without_key_falls_back(monkeypatch, fallback_sentinel):
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    calls = _patch_groq(monkeypatch, content='{"correctness": 5, "completeness": 5, "clarity": 5}')
-    assert _judge() == fallback_sentinel
-    assert calls == []  # Groq must not be called
-
-
-def test_judge_empty_string_key_falls_back(monkeypatch, fallback_sentinel):
-    monkeypatch.setenv("GROQ_API_KEY", "")
-    calls = _patch_groq(monkeypatch, content='{"correctness": 5, "completeness": 5, "clarity": 5}')
-    assert _judge() == fallback_sentinel
-    assert calls == []
-
-
 def test_judge_invalid_json_falls_back_without_raising(monkeypatch, fallback_sentinel):
-    monkeypatch.setenv("GROQ_API_KEY", "test-key")
-    _patch_groq(monkeypatch, content="this is not json")
+    _patch_judge(monkeypatch, content="this is not json")
     assert _judge() == fallback_sentinel
 
 
 def test_judge_text_around_json_falls_back(monkeypatch, fallback_sentinel):
-    monkeypatch.setenv("GROQ_API_KEY", "test-key")
-    _patch_groq(monkeypatch, content='Here is the JSON: {"correctness": 4, "completeness": 4, "clarity": 4}')
+    _patch_judge(monkeypatch, content='Here is the JSON: {"correctness": 4, "completeness": 4, "clarity": 4}')
     assert _judge() == fallback_sentinel
 
 
 def test_judge_client_exception_falls_back(monkeypatch, fallback_sentinel):
-    monkeypatch.setenv("GROQ_API_KEY", "test-key")
-    _patch_groq(monkeypatch, error=ConnectionError("network down"))
+    _patch_judge(monkeypatch, error=ConnectionError("network down"))
     assert _judge() == fallback_sentinel
 
 
@@ -193,57 +162,52 @@ def test_judge_client_exception_falls_back(monkeypatch, fallback_sentinel):
 # llm_judge: parsing and scoring
 # ---------------------------------------------------------------------------
 
-@pytest.fixture
-def groq_key(monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", "test-key")
-
-
-def test_judge_averages_three_criteria(monkeypatch, groq_key):
-    _patch_groq(monkeypatch, content='{"correctness": 4, "completeness": 5, "clarity": 3}')
+def test_judge_averages_three_criteria(monkeypatch):
+    _patch_judge(monkeypatch, content='{"correctness": 4, "completeness": 5, "clarity": 3}')
     assert _judge() == 4.0
 
 
-def test_judge_parses_json_in_code_fences(monkeypatch, groq_key):
-    _patch_groq(monkeypatch, content='```json\n{"correctness": 4, "completeness": 5, "clarity": 3}\n```')
+def test_judge_parses_json_in_code_fences(monkeypatch):
+    _patch_judge(monkeypatch, content='```json\n{"correctness": 4, "completeness": 5, "clarity": 3}\n```')
     assert _judge() == 4.0
 
 
-def test_judge_missing_criterion_defaults_to_three(monkeypatch, groq_key):
-    _patch_groq(monkeypatch, content='{"correctness": 4, "completeness": 5}')
+def test_judge_missing_criterion_defaults_to_three(monkeypatch):
+    _patch_judge(monkeypatch, content='{"correctness": 4, "completeness": 5}')
     assert _judge() == pytest.approx((4 + 5 + 3) / 3, abs=1e-3)
 
 
-def test_judge_string_values_are_converted(monkeypatch, groq_key):
-    _patch_groq(monkeypatch, content='{"correctness": "4", "completeness": "5", "clarity": "3"}')
+def test_judge_string_values_are_converted(monkeypatch):
+    _patch_judge(monkeypatch, content='{"correctness": "4", "completeness": "5", "clarity": "3"}')
     assert _judge() == 4.0
 
 
-def test_judge_rounds_to_three_decimals(monkeypatch, groq_key):
-    _patch_groq(monkeypatch, content='{"correctness": 4, "completeness": 4, "clarity": 5}')
+def test_judge_rounds_to_three_decimals(monkeypatch):
+    _patch_judge(monkeypatch, content='{"correctness": 4, "completeness": 4, "clarity": 5}')
     assert _judge() == 4.333
 
 
-def test_judge_braces_inside_reasoning_are_fine(monkeypatch, groq_key):
-    _patch_groq(monkeypatch, content='{"correctness": 4, "completeness": 4, "clarity": 4, "reasoning": "score {high}"}')
+def test_judge_braces_inside_reasoning_are_fine(monkeypatch):
+    _patch_judge(monkeypatch, content='{"correctness": 4, "completeness": 4, "clarity": 4, "reasoning": "score {high}"}')
     assert _judge() == 4.0
 
 
-def test_judge_clamps_out_of_range_scores(monkeypatch, groq_key):
+def test_judge_clamps_out_of_range_scores(monkeypatch):
     # 6 -> 5, 0 -> 1, 5 stays. Average (5 + 1 + 5) / 3 = 3.667
-    _patch_groq(monkeypatch, content='{"correctness": 6, "completeness": 0, "clarity": 5}')
+    _patch_judge(monkeypatch, content='{"correctness": 6, "completeness": 0, "clarity": 5}')
     assert _judge() == 3.667
 
 
-def test_judge_result_always_within_one_to_five(monkeypatch, groq_key):
-    _patch_groq(monkeypatch, content='{"correctness": 99, "completeness": -40, "clarity": 1000}')
+def test_judge_result_always_within_one_to_five(monkeypatch):
+    _patch_judge(monkeypatch, content='{"correctness": 99, "completeness": -40, "clarity": 1000}')
     result = _judge()
     assert 1.0 <= result <= 5.0
 
 
-def test_judge_prompt_contains_question_reference_and_answer(monkeypatch, groq_key):
-    calls = _patch_groq(monkeypatch, content='{"correctness": 4, "completeness": 4, "clarity": 4}')
+def test_judge_prompt_contains_question_reference_and_answer(monkeypatch):
+    calls = _patch_judge(monkeypatch, content='{"correctness": 4, "completeness": 4, "clarity": 4}')
     _judge(question="QUESTION_X", reference="REFERENCE_Y", answer="ANSWER_Z")
-    prompt = calls[0]["messages"][0]["content"]
+    prompt = calls[0]
     assert "QUESTION_X" in prompt
     assert "REFERENCE_Y" in prompt
     assert "ANSWER_Z" in prompt
@@ -254,15 +218,6 @@ def test_judge_prompt_file_loads():
     assert scoring._JUDGE_PROMPT_PATH.exists()
     formatted = scoring._JUDGE_PROMPT.format(question="q", reference="r", model_answer="m")
     assert '{"correctness"' in formatted
-
-
-def test_groq_client_constructs_without_mock():
-    # Regression guard: groq 0.9.0 + httpx 0.28 raised TypeError ("proxies") here.
-    # This test uses the real AsyncGroq on purpose and makes no network call.
-    from groq import AsyncGroq
-
-    client = AsyncGroq(api_key="test-key")
-    assert client is not None
 
 
 

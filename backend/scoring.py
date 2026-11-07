@@ -4,7 +4,7 @@ Scoring methods for evaluating model answers against reference answers.
 Three methods:
   - exact_match:          normalise + substring check → 0 or 5
   - embedding_similarity: cosine similarity via sentence-transformers → 0–5
-  - llm_judge:            Groq LLM rates correctness/completeness/clarity → avg 1–5
+  - llm_judge:            local Ollama LLM rates correctness/completeness/clarity → avg 1–5
 """
 
 import json
@@ -16,6 +16,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+import httpx
 import numpy as np
 from sentence_transformers import SentenceTransformer
 
@@ -68,12 +69,15 @@ def embedding_similarity(reference: str, model_answer: str) -> float:
 
 
 # ---------------------------------------------------------------------------
-# LLM-as-judge (Groq)
+# LLM-as-judge (local Ollama)
 # ---------------------------------------------------------------------------
 
-# Groq model used as judge. Must NOT be one of the models under test.
-# Test list: ollama llama3.1:8b, mistral:7b, qwen2.5:7b; groq llama-3.1-8b-instant (+ any added Groq models).
-JUDGE_MODEL = "openai/gpt-oss-120b"
+# Local Ollama model used as judge. Must NOT be one of the models under test
+# (a model family judging itself is biased). Pull with: ollama pull qwen2.5:14b
+JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "qwen2.5:14b")
+
+# Cold-loading a 14B model can take a while; generation itself is a few seconds.
+JUDGE_TIMEOUT_S = 180.0
 
 # Prompt lives in prompts/judge_prompt.txt. Path is relative to this file, so it
 # resolves the same locally and inside the Docker image (COPY . . in backend/Dockerfile).
@@ -81,20 +85,29 @@ _JUDGE_PROMPT_PATH = Path(__file__).parent / "prompts" / "judge_prompt.txt"
 _JUDGE_PROMPT = _JUDGE_PROMPT_PATH.read_text(encoding="utf-8")
 
 
+async def _ollama_judge_call(prompt: str) -> str:
+    """Send the judge prompt to Ollama and return the raw response text."""
+    base_url = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
+    payload = {
+        "model": JUDGE_MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "stream": False,
+        "format": "json",
+        "keep_alive": "30m",  # keep the judge loaded between calls
+        "options": {"temperature": 0.0},
+    }
+    async with httpx.AsyncClient(timeout=JUDGE_TIMEOUT_S) as client:
+        resp = await client.post(f"{base_url}/api/chat", json=payload)
+        resp.raise_for_status()
+        return resp.json()["message"]["content"]
+
+
 async def llm_judge(question: str, reference: str, model_answer: str) -> float:
     """
-    Use a Groq LLM to score the answer. Returns the average of correctness,
-    completeness, and clarity (1–5 scale).
-    Falls back to embedding_similarity if GROQ_API_KEY is unset or the call fails.
+    Use a local Ollama LLM to score the answer. Returns the average of
+    correctness, completeness, and clarity (1–5 scale).
+    Falls back to embedding_similarity if the call fails or the output is not valid JSON.
     """
-    from groq import AsyncGroq
-
-    api_key = os.environ.get("GROQ_API_KEY")
-    if not api_key:
-        return embedding_similarity(reference, model_answer)
-
-    client = AsyncGroq(api_key=api_key)
-
     prompt = _JUDGE_PROMPT.format(
         question=question,
         reference=reference,
@@ -102,12 +115,7 @@ async def llm_judge(question: str, reference: str, model_answer: str) -> float:
     )
 
     try:
-        response = await client.chat.completions.create(
-            model=JUDGE_MODEL,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.0,
-        )
-        raw = response.choices[0].message.content.strip()
+        raw = (await _ollama_judge_call(prompt)).strip()
 
         # Strip markdown code fences if present
         raw = re.sub(r"^```(?:json)?\s*", "", raw)
