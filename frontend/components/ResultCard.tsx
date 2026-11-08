@@ -1,0 +1,97 @@
+import { JudgeFields, ResultStatus } from "@/lib/api";
+
+/** What both the model page and the run page need to show one result in full. */
+export interface ResultLike extends JudgeFields {
+  run_id?: number;
+  run_index: number;
+  prompt: string;
+  reference_answer: string;
+  model_answer: string | null;
+  correctness_score: number | null;
+  latency_ms: number | null;
+  status: ResultStatus;
+  error_message: string | null;
+  task_changed: boolean;
+}
+
+export const STATUS_STYLE: Record<ResultStatus, string> = {
+  ok: "bg-emerald-900/50 text-emerald-400",
+  error: "bg-red-900/50 text-red-400",
+  judge_error: "bg-amber-900/50 text-amber-400",
+};
+
+function Block({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <p className="text-xs uppercase tracking-wider text-gray-500 mb-1">{label}</p>
+      {children}
+    </div>
+  );
+}
+
+const TEXT = "whitespace-pre-wrap break-words rounded-md bg-gray-950 border border-gray-800 p-3 text-xs text-gray-300";
+
+function fmt(n: number | null, digits = 2) {
+  return n === null ? "–" : n.toFixed(digits);
+}
+
+/** One result in full: question, reference, answer, score, judge verdict, errors. */
+export default function ResultCard({ r, showPrompt = true }: { r: ResultLike; showPrompt?: boolean }) {
+  const hasJudge = r.judge_model !== null || r.judge_raw !== null;
+  return (
+    <div className="space-y-3 px-4 py-3 bg-gray-900/60">
+      {r.task_changed && (
+        <p className="text-xs text-amber-400">
+          The task was edited after this result was made. Prompt and reference below are the current ones.
+        </p>
+      )}
+      {showPrompt && (
+        <Block label="Prompt">
+          <pre className={TEXT}>{r.prompt}</pre>
+        </Block>
+      )}
+      <Block label="Reference">
+        <pre className={TEXT}>{r.reference_answer}</pre>
+      </Block>
+      <Block label="Model answer">
+        {r.model_answer === null ? (
+          <p className="text-xs text-gray-500">No answer (the model call failed).</p>
+        ) : (
+          <pre className={TEXT}>{r.model_answer}</pre>
+        )}
+      </Block>
+
+      <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-gray-400">
+        <span>Score: <span className="text-indigo-300">{fmt(r.correctness_score)}</span></span>
+        <span>Latency: {r.latency_ms === null ? "–" : `${r.latency_ms.toFixed(0)} ms`}</span>
+        <span>Repetition: {r.run_index + 1}</span>
+        {r.run_id !== undefined && <span>Run: #{r.run_id}</span>}
+      </div>
+
+      {r.error_message && (
+        <Block label="Error">
+          <pre className={`${TEXT} text-red-300`}>{r.error_message}</pre>
+        </Block>
+      )}
+
+      {hasJudge && (
+        <Block label={`Judge${r.judge_model ? ` (${r.judge_model})` : ""}`}>
+          <div className="space-y-2">
+            <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-gray-400">
+              <span>Correctness: {fmt(r.judge_correctness, 0)}</span>
+              <span>Completeness: {fmt(r.judge_completeness, 0)}</span>
+              <span>Clarity: {fmt(r.judge_clarity, 0)}</span>
+            </div>
+            {r.judge_reasoning && <pre className={TEXT}>{r.judge_reasoning}</pre>}
+            {r.judge_raw && (
+              <details>
+                <summary className="cursor-pointer text-xs text-gray-500">Raw judge output</summary>
+                <pre className={`${TEXT} mt-1`}>{r.judge_raw}</pre>
+              </details>
+            )}
+          </div>
+        </Block>
+      )}
+    </div>
+  );
+}

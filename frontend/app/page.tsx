@@ -1,31 +1,60 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { api, ModelRow, Run } from "@/lib/api";
-import { useScope } from "@/lib/useScope";
-import ScopeToggle from "@/components/ScopeToggle";
+import { useView } from "@/lib/useView";
+import ViewControls from "@/components/ViewControls";
 import LeaderboardChart from "@/components/LeaderboardChart";
 import LeaderboardTable from "@/components/LeaderboardTable";
 import RunButton from "@/components/RunButton";
 
+const plural = (n: number) => `${n} rep${n === 1 ? "" : "s"}`;
+
+/** One line under the controls: which data the table is built from. */
+function describeView(view: ReturnType<typeof useView>[0], runs: Run[]): string {
+  if (view.dataset === null) {
+    return view.scope === "last"
+      ? "Allrounder: the last run of every dataset, datasets weighted equally"
+      : "Allrounder: all runs of every dataset, datasets weighted equally";
+  }
+  const ofDataset = runs.filter((r) => r.dataset === view.dataset);
+  if (view.run !== null) {
+    const run = ofDataset.find((r) => r.id === view.run);
+    return run ? `Run #${run.id} · ${plural(run.repetitions)} · ${run.status}` : `Run #${view.run}`;
+  }
+  if (view.scope === "last") {
+    const last = ofDataset.find((r) => r.status === "completed");
+    return last ? `Run #${last.id} · ${plural(last.repetitions)}` : "No completed run yet";
+  }
+  return "All runs of this dataset combined";
+}
+
 function Leaderboard() {
-  const [scope, setScope] = useScope();
+  const [view] = useView();
   const [data, setData] = useState<ModelRow[]>([]);
-  const [lastRun, setLastRun] = useState<Run | null>(null);
+  const [runs, setRuns] = useState<Run[]>([]);
   const [isRunning, setIsRunning] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [refreshKey, setRefreshKey] = useState(0);
+  // Only the newest request may write the state: a slow answer for an earlier view must not win.
+  const latestRequest = useRef(0);
 
   const fetchLeaderboard = useCallback(async () => {
+    const request = ++latestRequest.current;
     try {
-      const [rows, runs] = await Promise.all([api.leaderboard(scope), api.runs()]);
+      const [rows, runList] = await Promise.all([api.leaderboard(view), api.runs()]);
+      if (request !== latestRequest.current) return;
       setData(rows);
-      setLastRun(runs.find((r) => r.status === "completed") ?? null);
+      setRuns(runList);
     } catch {
-      // backend not reachable yet — stay empty
+      // backend not reachable yet, or the view names something that does not exist
+      if (request === latestRequest.current) setData([]);
     } finally {
-      setLoading(false);
+      if (request === latestRequest.current) setLoading(false);
     }
-  }, [scope]);
+    // view is an object rebuilt on every render; its fields are the real inputs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.dataset, view.scope, view.run]);
 
   useEffect(() => {
     fetchLeaderboard();
@@ -35,32 +64,29 @@ function Leaderboard() {
     if (!window.confirm("Delete all results and runs? This cannot be undone.")) return;
     await api.resetResults();
     setData([]);
+    setRuns([]);
+    setRefreshKey((k) => k + 1);
   };
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-start justify-between gap-6">
         <div>
           <h2 className="text-2xl font-bold">Leaderboard</h2>
           <p className="text-sm text-gray-400 mt-1">
             Models ranked by overall score (correctness 75%, consistency 25%). Without
             consistency, the overall score is the correctness. Latency is shown for reference only.
           </p>
-          <div className="mt-3 flex items-center gap-3">
-            <ScopeToggle scope={scope} onChange={setScope} />
-            <span className="text-xs text-gray-500">
-              {scope === "last"
-                ? lastRun
-                  ? `Run #${lastRun.id} · ${lastRun.repetitions} rep${lastRun.repetitions === 1 ? "" : "s"}`
-                  : "No completed run yet"
-                : "All runs combined"}
-            </span>
+          <div className="mt-3 space-y-2">
+            <ViewControls refreshKey={refreshKey} />
+            <p className="text-xs text-gray-500">{describeView(view, runs)}</p>
           </div>
         </div>
         <RunButton
           onRunStart={() => setIsRunning(true)}
           onRunComplete={() => {
             setIsRunning(false);
+            setRefreshKey((k) => k + 1);
             fetchLeaderboard();
           }}
         />
@@ -71,7 +97,7 @@ function Leaderboard() {
       ) : (
         <>
           {data.length > 0 && <LeaderboardChart data={data} />}
-          <LeaderboardTable data={data} scope={scope} isRunning={isRunning} onReset={handleReset} />
+          <LeaderboardTable data={data} view={view} isRunning={isRunning} onReset={handleReset} />
         </>
       )}
     </div>

@@ -1,7 +1,27 @@
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-/** "last" = latest completed run only, "all" = every run together. */
+/** "last" = latest completed run, "all" = every run together. */
 export type Scope = "last" | "all";
+
+/**
+ * What the leaderboard and the model pages show.
+ * dataset null = the allrounder over all datasets. run set = exactly that run
+ * (then scope is ignored; a single run always belongs to one dataset).
+ */
+export interface View {
+  dataset: string | null;
+  scope: Scope;
+  run: number | null;
+}
+
+/** Query string for a view, e.g. "dataset=basic&run=4". Used by API calls and by links. */
+export function viewQuery(view: View): string {
+  const params = new URLSearchParams();
+  if (view.dataset !== null) params.set("dataset", view.dataset);
+  if (view.dataset !== null && view.run !== null) params.set("run", String(view.run));
+  else params.set("scope", view.scope);
+  return params.toString();
+}
 
 export interface ModelRow {
   model_id: string;
@@ -18,12 +38,27 @@ export interface ModelRow {
   n_valid: number;
   n_total: number;
   overall_score: number;
+  /** Allrounder only: how many datasets the average covers. */
+  n_datasets?: number;
+  n_datasets_total?: number;
+}
+
+export type ResultStatus = "ok" | "error" | "judge_error";
+
+/** Judge data of one result (llm_judge tasks only; null otherwise). */
+export interface JudgeFields {
+  judge_correctness: number | null;
+  judge_completeness: number | null;
+  judge_clarity: number | null;
+  judge_reasoning: string | null;
+  judge_model: string | null;
+  judge_raw: string | null;
 }
 
 export interface ModelDetail {
   model_id: string;
   category_scores: { category: string; avg_score: number }[];
-  task_results: {
+  task_results: (JudgeFields & {
     task_id: string;
     category: string;
     prompt: string;
@@ -34,18 +69,11 @@ export interface ModelDetail {
     /** null for rows that failed (status is not "ok"). */
     correctness_score: number | null;
     latency_ms: number | null;
-    status: "ok" | "error" | "judge_error";
+    status: ResultStatus;
     error_message: string | null;
-    /** llm_judge tasks only: the three criteria (1-5), reasoning, judge model and raw output. */
-    judge_correctness: number | null;
-    judge_completeness: number | null;
-    judge_clarity: number | null;
-    judge_reasoning: string | null;
-    judge_model: string | null;
-    judge_raw: string | null;
     /** true when the task was edited after this result was made. */
     task_changed: boolean;
-  }[];
+  })[];
 }
 
 export interface Run {
@@ -58,14 +86,63 @@ export interface Run {
   tasks_per_category: number | null;
   /** null = the run used no llm_judge task. */
   judge_model: string | null;
+  /** Fingerprint of the judge prompt used; null when the run used no judge. */
+  judge_prompt_hash: string | null;
+  dataset: string;
+}
+
+/** One result of a run, with its model and task. */
+export interface RunResult extends JudgeFields {
+  id: number;
+  model_id: string;
+  model_name: string;
+  model_type: "local" | "cloud";
+  task_id: string;
+  category: string;
+  prompt: string;
+  reference_answer: string;
+  run_index: number;
+  model_answer: string | null;
+  correctness_score: number | null;
+  latency_ms: number | null;
+  status: ResultStatus;
+  error_message: string | null;
+  task_hash: string | null;
+  task_changed: boolean;
+  scored_at: string;
+}
+
+export interface RunDetail {
+  run: Run;
+  results: RunResult[];
+}
+
+export interface Dataset {
+  name: string;
+  n_tasks: number;
+  categories: Record<string, number>;
+}
+
+export interface Task {
+  id: string;
+  dataset: string;
+  category: string;
+  prompt: string;
+  reference_answer: string;
+  scoring_method: "exact_match" | "embedding_similarity" | "llm_judge";
+  /** Valid results over all runs and the average score; null without results. */
+  n_valid: number;
+  avg_score: number | null;
 }
 
 export interface RunConfig {
+  dataset: string;
   repetitions: number;
   tasks_per_category: number;
 }
 
 export interface RunPlan {
+  dataset: string;
   models: { model_id: string; provider: string; type: "local" | "cloud" }[];
   categories: string[];
   tasks: number;
@@ -74,15 +151,26 @@ export interface RunPlan {
   judge_calls: number;
 }
 
-export const api = {
-  leaderboard: (scope: Scope): Promise<ModelRow[]> =>
-    fetch(`${BASE}/results?scope=${scope}`).then((r) => r.json()),
+async function getJson<T>(path: string): Promise<T> {
+  const r = await fetch(`${BASE}${path}`);
+  if (!r.ok) throw new Error(`${path} failed: ${r.status}`);
+  return r.json();
+}
 
-  modelDetail: (id: string, scope: Scope): Promise<ModelDetail> =>
-    fetch(`${BASE}/results/${encodeURIComponent(id)}?scope=${scope}`).then((r) => {
-      if (!r.ok) throw new Error(`model detail request failed: ${r.status}`);
-      return r.json();
-    }),
+export const api = {
+  leaderboard: (view: View): Promise<ModelRow[]> => getJson(`/results?${viewQuery(view)}`),
+
+  modelDetail: (id: string, view: View): Promise<ModelDetail> =>
+    getJson(`/results/${encodeURIComponent(id)}?${viewQuery(view)}`),
+
+  datasets: (): Promise<Dataset[]> => getJson("/datasets"),
+
+  tasks: (dataset: string | null): Promise<Task[]> =>
+    getJson(dataset === null ? "/tasks" : `/tasks?dataset=${encodeURIComponent(dataset)}`),
+
+  runs: (): Promise<Run[]> => getJson("/runs"),
+
+  runDetail: (id: number): Promise<RunDetail> => getJson(`/runs/${id}`),
 
   triggerRun: (config: RunConfig): Promise<Response> =>
     fetch(`${BASE}/run`, {
@@ -92,19 +180,14 @@ export const api = {
     }),
 
   runPlan: (config: RunConfig): Promise<RunPlan> =>
-    fetch(
-      `${BASE}/run/plan?repetitions=${config.repetitions}&tasks_per_category=${config.tasks_per_category}`,
-    ).then((r) => {
-      if (!r.ok) throw new Error(`plan request failed: ${r.status}`);
-      return r.json();
-    }),
+    getJson(
+      `/run/plan?dataset=${encodeURIComponent(config.dataset)}&repetitions=${config.repetitions}` +
+        `&tasks_per_category=${config.tasks_per_category}`,
+    ),
 
   cancelRun: (): Promise<Response> =>
     fetch(`${BASE}/run/cancel`, { method: "POST" }),
 
   resetResults: (): Promise<Response> =>
     fetch(`${BASE}/results`, { method: "DELETE" }),
-
-  runs: (): Promise<Run[]> =>
-    fetch(`${BASE}/runs`).then((r) => r.json()),
 };

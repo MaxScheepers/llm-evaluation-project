@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, Run, RunConfig, RunPlan } from "@/lib/api";
+import { api, Dataset, Run, RunConfig, RunPlan } from "@/lib/api";
 
 interface Props {
   onRunStart: () => void;
@@ -16,7 +16,8 @@ export default function RunButton({ onRunStart, onRunComplete }: Props) {
   const [isRunning, setIsRunning] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [config, setConfig] = useState<RunConfig>({ repetitions: 1, tasks_per_category: 3 });
+  const [config, setConfig] = useState<RunConfig>({ dataset: "", repetitions: 1, tasks_per_category: 3 });
+  const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [plan, setPlan] = useState<RunPlan | null>(null);
   const [planError, setPlanError] = useState(false);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -77,9 +78,14 @@ export default function RunButton({ onRunStart, onRunComplete }: Props) {
     }
   };
 
-  // The estimate comes from the backend, so it uses the real model and task lists.
   useEffect(() => {
-    if (!showModal) return;
+    if (showModal) api.datasets().then(setDatasets).catch(() => setDatasets([]));
+  }, [showModal]);
+
+  // The estimate comes from the backend, so it uses the real model and task lists.
+  // It needs a dataset: the task count depends on it.
+  useEffect(() => {
+    if (!showModal || config.dataset === "") return;
     let stale = false;
     setPlan(null);
     setPlanError(false);
@@ -136,6 +142,23 @@ export default function RunButton({ onRunStart, onRunComplete }: Props) {
               Fewer reps and tasks = faster run. Good starting point: 1 rep, 2 tasks.
             </p>
 
+            {/* Dataset: no default, the user has to pick one */}
+            <div className="mb-5">
+              <label className="block text-sm font-medium text-gray-300 mb-2">Dataset</label>
+              <select
+                value={config.dataset}
+                onChange={(e) => setConfig({ ...config, dataset: e.target.value })}
+                className="w-full rounded-md border border-gray-700 bg-gray-800 px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-indigo-500"
+              >
+                <option value="">Choose a dataset…</option>
+                {datasets.map((d) => (
+                  <option key={d.name} value={d.name}>
+                    {d.name} ({d.n_tasks} tasks)
+                  </option>
+                ))}
+              </select>
+            </div>
+
             {/* Repetitions */}
             <div className="mb-5">
               <div className="flex justify-between mb-2">
@@ -182,7 +205,9 @@ export default function RunButton({ onRunStart, onRunComplete }: Props) {
 
             {/* Estimate */}
             <div className="rounded-lg bg-gray-800 px-4 py-3 mb-6 text-sm">
-              {plan ? (
+              {config.dataset === "" ? (
+                <span className="text-gray-500">Choose a dataset to see the estimate.</span>
+              ) : plan ? (
                 <>
                   <span className="text-white font-medium">~{plan.evaluations} evaluations</span>
                   <span className="text-gray-500 ml-2">
@@ -209,7 +234,8 @@ export default function RunButton({ onRunStart, onRunComplete }: Props) {
               </button>
               <button
                 onClick={handleStartRun}
-                className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 transition-colors"
+                disabled={config.dataset === ""}
+                className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
               >
                 Start Run
               </button>

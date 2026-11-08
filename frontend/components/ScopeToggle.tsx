@@ -3,7 +3,8 @@
 import { Scope } from "@/lib/api";
 
 interface Props {
-  scope: Scope;
+  /** null = a single run is selected, so neither button is active. */
+  scope: Scope | null;
   onChange: (scope: Scope) => void;
 }
 

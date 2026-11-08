@@ -1,12 +1,12 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Fragment, Suspense, use, useEffect, useState } from "react";
 import Link from "next/link";
-import { use } from "react";
-import { api, ModelDetail } from "@/lib/api";
-import { useScope } from "@/lib/useScope";
-import ScopeToggle from "@/components/ScopeToggle";
+import { api, ModelDetail, viewQuery } from "@/lib/api";
+import { useView } from "@/lib/useView";
+import ViewControls from "@/components/ViewControls";
 import ModelRadar from "@/components/ModelRadar";
+import ResultCard, { STATUS_STYLE } from "@/components/ResultCard";
 
 interface AggregatedTask {
   task_id: string;
@@ -45,80 +45,130 @@ function aggregateTasks(detail: ModelDetail): AggregatedTask[] {
 }
 
 function ModelDetailView({ modelId }: { modelId: string }) {
-  const [scope, setScope] = useScope();
+  const [view] = useView();
 
   const [detail, setDetail] = useState<ModelDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState<Set<string>>(new Set());
 
   useEffect(() => {
-    api.modelDetail(modelId, scope)
+    let stale = false;
+    setLoading(true);
+    api.modelDetail(modelId, view)
       .then((d) => {
+        if (stale) return;
         setDetail(d);
         setError(null);
       })
-      .catch(() => setError("Could not load model details."))
-      .finally(() => setLoading(false));
-  }, [modelId, scope]);
+      .catch(() => {
+        if (stale) return;
+        setDetail(null);
+        setError("No results for this model in this view.");
+      })
+      .finally(() => {
+        if (!stale) setLoading(false);
+      });
+    return () => {
+      stale = true;
+    };
+    // view is rebuilt on every render; its fields are the real inputs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modelId, view.dataset, view.scope, view.run]);
 
-  if (loading) return <p className="text-gray-500 text-sm">Loading…</p>;
-  if (error) return <p className="text-red-400 text-sm">{error}</p>;
-  if (!detail) return null;
+  const toggle = (taskId: string) =>
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(taskId)) next.delete(taskId);
+      else next.add(taskId);
+      return next;
+    });
 
-  const tasks = aggregateTasks(detail);
+  const tasks = detail ? aggregateTasks(detail) : [];
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
-        <Link href={`/?scope=${scope}`} className="text-sm text-gray-400 hover:text-gray-200 transition-colors">
+      <div className="flex flex-wrap items-center gap-4">
+        <Link href={`/?${viewQuery(view)}`} className="text-sm text-gray-400 hover:text-gray-200 transition-colors">
           ← Leaderboard
         </Link>
         <h2 className="text-2xl font-bold">{modelId}</h2>
-        <ScopeToggle scope={scope} onChange={setScope} />
       </div>
+      <ViewControls />
 
-      {detail.category_scores.length > 0 && (
-        <ModelRadar scores={detail.category_scores} />
+      {loading && <p className="text-gray-500 text-sm">Loading…</p>}
+      {!loading && error && <p className="text-gray-400 text-sm">{error}</p>}
+
+      {!loading && detail && (
+        <>
+          {detail.category_scores.length > 0 && <ModelRadar scores={detail.category_scores} />}
+
+          <div className="rounded-lg border border-gray-800 bg-gray-900 overflow-hidden">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-gray-800 text-gray-400 text-xs uppercase tracking-wider">
+                  <th className="px-4 py-3 text-left">Task</th>
+                  <th className="px-4 py-3 text-left">Category</th>
+                  <th className="px-4 py-3 text-left">Prompt</th>
+                  <th className="px-4 py-3 text-right">Avg Score</th>
+                  <th className="px-4 py-3 text-right">Avg Latency (ms)</th>
+                  <th className="px-4 py-3 text-right" title="Valid results / all results of this task">Valid</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tasks.map((t) => {
+                  const isOpen = open.has(t.task_id);
+                  return (
+                    <Fragment key={t.task_id}>
+                      <tr
+                        onClick={() => toggle(t.task_id)}
+                        className="border-b border-gray-800 hover:bg-gray-800/50 transition-colors cursor-pointer"
+                      >
+                        <td className="px-4 py-3 font-mono text-xs text-gray-400">
+                          <span className="mr-2 text-gray-600">{isOpen ? "▾" : "▸"}</span>
+                          {t.task_id}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className="rounded-full px-2 py-0.5 text-xs bg-gray-800 text-gray-300">{t.category}</span>
+                        </td>
+                        <td className="px-4 py-3 text-gray-300 max-w-xs truncate" title={t.prompt}>{t.prompt}</td>
+                        <td className="px-4 py-3 text-right font-medium text-indigo-300">
+                          {t.avg_correctness === null ? "–" : t.avg_correctness.toFixed(2)}
+                        </td>
+                        <td className="px-4 py-3 text-right text-gray-300">
+                          {t.avg_latency_ms === null ? "–" : t.avg_latency_ms.toFixed(0)}
+                        </td>
+                        <td className="px-4 py-3 text-right text-gray-400">{t.n_valid}/{t.n_total}</td>
+                      </tr>
+                      {isOpen && (
+                        <tr className="border-b border-gray-800">
+                          <td colSpan={6} className="p-0">
+                            <div className="px-4 py-3 bg-gray-900/60">
+                              <p className="text-xs uppercase tracking-wider text-gray-500 mb-1">Prompt</p>
+                              <pre className="whitespace-pre-wrap break-words rounded-md bg-gray-950 border border-gray-800 p-3 text-xs text-gray-300">{t.prompt}</pre>
+                            </div>
+                            {detail.task_results
+                              .filter((r) => r.task_id === t.task_id)
+                              .map((r) => (
+                                <div key={`${r.run_id}-${r.run_index}`} className="border-t border-gray-800">
+                                  <div className="flex items-center gap-3 px-4 pt-3 text-xs text-gray-400">
+                                    <span>Run #{r.run_id} · repetition {r.run_index + 1}</span>
+                                    <span className={`rounded-full px-2 py-0.5 ${STATUS_STYLE[r.status]}`}>{r.status}</span>
+                                  </div>
+                                  <ResultCard r={r} showPrompt={false} />
+                                </div>
+                              ))}
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
-
-      <div className="rounded-lg border border-gray-800 bg-gray-900 overflow-hidden">
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-gray-800 text-gray-400 text-xs uppercase tracking-wider">
-              <th className="px-4 py-3 text-left">Task</th>
-              <th className="px-4 py-3 text-left">Category</th>
-              <th className="px-4 py-3 text-left">Prompt</th>
-              <th className="px-4 py-3 text-right">Avg Score</th>
-              <th className="px-4 py-3 text-right">Avg Latency (ms)</th>
-              <th className="px-4 py-3 text-right" title="Valid results / all results of this task">Valid</th>
-            </tr>
-          </thead>
-          <tbody>
-            {tasks.map((t) => (
-              <tr key={t.task_id} className="border-b border-gray-800 last:border-0 hover:bg-gray-800/50 transition-colors">
-                <td className="px-4 py-3 font-mono text-xs text-gray-400">{t.task_id}</td>
-                <td className="px-4 py-3">
-                  <span className="rounded-full px-2 py-0.5 text-xs bg-gray-800 text-gray-300">
-                    {t.category}
-                  </span>
-                </td>
-                <td className="px-4 py-3 text-gray-300 max-w-xs truncate" title={t.prompt}>
-                  {t.prompt}
-                </td>
-                <td className="px-4 py-3 text-right font-medium text-indigo-300">
-                  {t.avg_correctness === null ? "–" : t.avg_correctness.toFixed(2)}
-                </td>
-                <td className="px-4 py-3 text-right text-gray-300">
-                  {t.avg_latency_ms === null ? "–" : t.avg_latency_ms.toFixed(0)}
-                </td>
-                <td className="px-4 py-3 text-right text-gray-400">
-                  {t.n_valid}/{t.n_total}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
     </div>
   );
 }

@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { ModelRow, Scope } from "@/lib/api";
+import { ModelRow, View, viewQuery } from "@/lib/api";
 
 interface Props {
   data: ModelRow[];
-  scope: Scope;
+  view: View;
   isRunning: boolean;
   onReset: () => void;
 }
@@ -14,7 +14,8 @@ function fmt(n: number, decimals = 2) {
   return n.toFixed(decimals);
 }
 
-export default function LeaderboardTable({ data, scope, isRunning, onReset }: Props) {
+export default function LeaderboardTable({ data, view, isRunning, onReset }: Props) {
+  const allrounder = view.dataset === null;
   const consistencyOmitted = data.length > 0 && !data[0].consistency_in_score;
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 overflow-hidden">
@@ -44,13 +45,14 @@ export default function LeaderboardTable({ data, scope, isRunning, onReset }: Pr
             <th className="px-4 py-3 text-right">Latency (ms)</th>
             <th className="px-4 py-3 text-right">Consistency σ</th>
             <th className="px-4 py-3 text-right" title="Valid results / all results. Only valid results enter the statistics.">Valid</th>
+            {allrounder && <th className="px-4 py-3 text-right" title="Datasets the average covers">Datasets</th>}
             <th className="px-4 py-3 text-right">Overall</th>
           </tr>
         </thead>
         <tbody>
           {data.length === 0 && (
             <tr>
-              <td colSpan={8} className="px-4 py-8 text-center text-gray-500">
+              <td colSpan={allrounder ? 9 : 8} className="px-4 py-8 text-center text-gray-500">
                 No results yet. Run an evaluation to get started.
               </td>
             </tr>
@@ -63,7 +65,7 @@ export default function LeaderboardTable({ data, scope, isRunning, onReset }: Pr
               <td className="px-4 py-3 text-gray-500">{i + 1}</td>
               <td className="px-4 py-3">
                 <Link
-                  href={`/models/${encodeURIComponent(row.model_id)}?scope=${scope}`}
+                  href={`/models/${encodeURIComponent(row.model_id)}?${viewQuery(view)}`}
                   className="text-indigo-400 hover:text-indigo-300 underline underline-offset-2"
                 >
                   {row.name}
@@ -88,6 +90,11 @@ export default function LeaderboardTable({ data, scope, isRunning, onReset }: Pr
               <td className="px-4 py-3 text-right text-gray-400">
                 {row.n_valid}/{row.n_total}
               </td>
+              {allrounder && (
+                <td className="px-4 py-3 text-right text-gray-400">
+                  {row.n_datasets}/{row.n_datasets_total}
+                </td>
+              )}
               <td className="px-4 py-3 text-right font-semibold text-indigo-300">
                 {fmt(row.overall_score)}
               </td>
