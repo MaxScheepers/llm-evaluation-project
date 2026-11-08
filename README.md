@@ -175,6 +175,15 @@ API docs (Swagger): **http://localhost:8000/docs**
 
 ---
 
+### Task datasets
+
+Tasks live in `data/datasets/<name>.json`, one file per dataset; the file name is the dataset name. Every run uses exactly one dataset, chosen in the run dialog. The leaderboard shows one dataset, or the **allrounder** (all datasets, equal weight each).
+
+- `basic`: general benchmark (factual, reasoning, code, summarization).
+- `bank_support`: a customer-support chatbot for a fictional bank (policy questions answered from a given knowledge base, ticket routing, safety and compliance, escalation and tone, handover summaries).
+
+A task has `id`, `category`, `prompt`, `reference_answer` and `scoring_method` (`exact_match`, `embedding_similarity` or `llm_judge`). Task ids must be unique across all datasets. With `exact_match`, the reference may list alternatives separated by `|` (e.g. `8|eight`). If you change a task after runs exist, old results stay in the database (they are marked "task changed"); reset the results to start clean.
+
 ### Troubleshooting
 
 **`Cannot connect to the Docker daemon`**
