@@ -213,3 +213,83 @@ def test_consistency_dropped_for_all_models_if_one_lacks_it(tmp_db):
     assert all(r["consistency_in_score"] is False for r in rows)
     # m1 is scored without consistency too: overall = correctness
     assert by_id["m1"]["overall_score"] == pytest.approx(4.0, abs=1e-3)
+
+
+# ---------------------------------------------------------------------------
+# Traceability: judge details, run settings, task hash
+# ---------------------------------------------------------------------------
+
+TASK_ROW = {"id": "t1", "category": "factual", "prompt": "p",
+            "reference_answer": "r", "scoring_method": "llm_judge"}
+
+
+def test_migration_adds_trace_columns(tmp_path, monkeypatch):
+    path = tmp_path / "old_trace.db"
+    conn = sqlite3.connect(path)
+    conn.execute("""CREATE TABLE results (id INTEGER PRIMARY KEY, run_id INT, model_id TEXT,
+        task_id TEXT, run_index INT, model_answer TEXT, correctness_score REAL,
+        latency_ms REAL, scored_at TEXT, status TEXT NOT NULL DEFAULT 'ok', error_message TEXT)""")
+    conn.execute("CREATE TABLE runs (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at TEXT, finished_at TEXT, status TEXT, repetitions INTEGER NOT NULL DEFAULT 1)")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(db, "DB_PATH", path)
+    db.init_db()
+    db.init_db()  # a second start must not fail on existing columns
+    with db.get_connection() as c:
+        result_cols = {r["name"] for r in c.execute("PRAGMA table_info(results)")}
+        run_cols = {r["name"] for r in c.execute("PRAGMA table_info(runs)")}
+    assert set(db.RESULT_TRACE_COLUMNS) <= result_cols
+    assert {"tasks_per_category", "judge_model"} <= run_cols
+
+
+def test_create_run_stores_task_limit_and_judge_model(tmp_db):
+    run_id = db.create_run(repetitions=3, tasks_per_category=4, judge_model="qwen2.5:7b")
+    with db.get_connection() as c:
+        row = c.execute("SELECT tasks_per_category, judge_model FROM runs WHERE id=?", (run_id,)).fetchone()
+    assert (row["tasks_per_category"], row["judge_model"]) == (4, "qwen2.5:7b")
+
+
+def test_run_without_limit_or_judge_stores_null(tmp_db):
+    run_id = db.create_run(repetitions=1)
+    with db.get_connection() as c:
+        row = c.execute("SELECT tasks_per_category, judge_model FROM runs WHERE id=?", (run_id,)).fetchone()
+    assert row["tasks_per_category"] is None and row["judge_model"] is None
+
+
+def test_judge_details_round_trip_into_model_detail(tmp_db):
+    db.insert_result(tmp_db, "m1", "t1", 0, "ans", 4.0, 10.0,
+                     judge_correctness=4.0, judge_completeness=5.0, judge_clarity=3.0,
+                     judge_reasoning="why", judge_model="jm", judge_raw="{}",
+                     task_hash=db.task_hash(TASK_ROW))
+    row = db.get_model_detail("m1")["task_results"][0]
+    assert (row["judge_correctness"], row["judge_completeness"], row["judge_clarity"]) == (4.0, 5.0, 3.0)
+    assert row["judge_reasoning"] == "why" and row["judge_model"] == "jm" and row["judge_raw"] == "{}"
+
+
+def test_judge_error_row_keeps_the_raw_output(tmp_db):
+    db.insert_result(tmp_db, "m1", "t1", 0, "ans", None, 10.0, status="judge_error",
+                     error_message="JSONDecodeError", judge_model="jm", judge_raw="garbage")
+    row = db.get_model_detail("m1")["task_results"][0]
+    assert row["judge_raw"] == "garbage" and row["judge_model"] == "jm"
+
+
+def test_task_hash_depends_on_prompt_reference_and_method():
+    base = db.task_hash(TASK_ROW)
+    assert db.task_hash(dict(TASK_ROW)) == base
+    assert db.task_hash({**TASK_ROW, "prompt": "other"}) != base
+    assert db.task_hash({**TASK_ROW, "reference_answer": "8|eight"}) != base
+    assert db.task_hash({**TASK_ROW, "scoring_method": "exact_match"}) != base
+    assert db.task_hash({**TASK_ROW, "category": "other"}) == base  # category does not define the task
+
+
+def test_task_changed_flag(tmp_db):
+    db.insert_result(tmp_db, "m1", "t1", 0, "ans", 4.0, 10.0, task_hash=db.task_hash(TASK_ROW))
+    assert db.get_model_detail("m1")["task_results"][0]["task_changed"] is False
+    db.upsert_tasks([{**TASK_ROW, "reference_answer": "changed"}])
+    assert db.get_model_detail("m1")["task_results"][0]["task_changed"] is True
+
+
+def test_old_result_without_hash_is_not_flagged(tmp_db):
+    db.insert_result(tmp_db, "m1", "t1", 0, "ans", 4.0, 10.0)
+    db.upsert_tasks([{**TASK_ROW, "reference_answer": "changed"}])
+    assert db.get_model_detail("m1")["task_results"][0]["task_changed"] is False

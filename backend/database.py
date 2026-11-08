@@ -3,6 +3,8 @@ SQLite database setup and query functions for the LLM Evaluation Framework.
 Schema: models, tasks, runs (evaluation sessions), and results (per-task scores).
 """
 
+import hashlib
+import json
 import sqlite3
 from pathlib import Path
 from typing import Any, Literal
@@ -51,7 +53,9 @@ def init_db() -> None:
                 started_at  TEXT DEFAULT (datetime('now')),
                 finished_at TEXT,
                 status      TEXT DEFAULT 'running',  -- 'running' | 'completed' | 'failed'
-                repetitions INTEGER NOT NULL DEFAULT 1
+                repetitions INTEGER NOT NULL DEFAULT 1,
+                tasks_per_category INTEGER,  -- NULL = all tasks
+                judge_model TEXT             -- NULL = the run used no llm_judge task
             );
 
             CREATE TABLE IF NOT EXISTS results (
@@ -65,7 +69,14 @@ def init_db() -> None:
                 latency_ms         REAL,
                 scored_at          TEXT DEFAULT (datetime('now')),
                 status             TEXT NOT NULL DEFAULT 'ok',  -- 'ok' | 'error' | 'judge_error'
-                error_message      TEXT
+                error_message      TEXT,
+                judge_correctness  REAL,   -- llm_judge only: the three criteria (1-5)
+                judge_completeness REAL,
+                judge_clarity      REAL,
+                judge_reasoning    TEXT,
+                judge_model        TEXT,
+                judge_raw          TEXT,   -- raw judge output, also kept when it was unusable
+                task_hash          TEXT    -- fingerprint of the task when the result was made
             );
 
             CREATE INDEX IF NOT EXISTS idx_results_model  ON results(model_id);
@@ -75,6 +86,18 @@ def init_db() -> None:
         _migrate(conn)
 
 
+# Columns that record how a result came about. Old databases lack them; they stay NULL there.
+RESULT_TRACE_COLUMNS = {
+    "judge_correctness": "REAL",
+    "judge_completeness": "REAL",
+    "judge_clarity": "REAL",
+    "judge_reasoning": "TEXT",
+    "judge_model": "TEXT",
+    "judge_raw": "TEXT",
+    "task_hash": "TEXT",
+}
+
+
 def _migrate(conn: sqlite3.Connection) -> None:
     """Add columns that older databases lack. Existing rows get status='ok'."""
     cols = {row["name"] for row in conn.execute("PRAGMA table_info(results)")}
@@ -82,6 +105,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE results ADD COLUMN status TEXT NOT NULL DEFAULT 'ok'")
     if "error_message" not in cols:
         conn.execute("ALTER TABLE results ADD COLUMN error_message TEXT")
+    for column, sql_type in RESULT_TRACE_COLUMNS.items():
+        if column not in cols:
+            conn.execute(f"ALTER TABLE results ADD COLUMN {column} {sql_type}")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_results_status ON results(status)")
 
     if "cost_per_query" in cols:
@@ -99,6 +125,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
             """UPDATE runs SET repetitions = COALESCE(
                    (SELECT MAX(run_index) + 1 FROM results WHERE results.run_id = runs.id), 1)"""
         )
+    if "tasks_per_category" not in run_cols:
+        conn.execute("ALTER TABLE runs ADD COLUMN tasks_per_category INTEGER")
+    if "judge_model" not in run_cols:
+        conn.execute("ALTER TABLE runs ADD COLUMN judge_model TEXT")
 
 
 # ---------------------------------------------------------------------------
@@ -133,6 +163,17 @@ def upsert_tasks(tasks: list[dict[str, Any]]) -> None:
         )
 
 
+def task_hash(task: dict[str, Any]) -> str:
+    """
+    Fingerprint of what defines a task: prompt, reference answer and scoring method.
+    A result stores it, so a later change to the task can be detected.
+    """
+    payload = json.dumps(
+        [task["prompt"], task["reference_answer"], task["scoring_method"]], ensure_ascii=False
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
 def get_all_tasks() -> list[dict[str, Any]]:
     with get_connection() as conn:
         rows = conn.execute("SELECT * FROM tasks ORDER BY category, id").fetchall()
@@ -143,9 +184,16 @@ def get_all_tasks() -> list[dict[str, Any]]:
 # Run helpers
 # ---------------------------------------------------------------------------
 
-def create_run(repetitions: int = 1) -> int:
+def create_run(
+    repetitions: int = 1,
+    tasks_per_category: int | None = None,
+    judge_model: str | None = None,
+) -> int:
     with get_connection() as conn:
-        cur = conn.execute("INSERT INTO runs (repetitions) VALUES (?)", (repetitions,))
+        cur = conn.execute(
+            "INSERT INTO runs (repetitions, tasks_per_category, judge_model) VALUES (?, ?, ?)",
+            (repetitions, tasks_per_category, judge_model),
+        )
         return cur.lastrowid
 
 
@@ -186,20 +234,32 @@ def insert_result(
     latency_ms: float | None,
     status: str = "ok",
     error_message: str | None = None,
+    judge_correctness: float | None = None,
+    judge_completeness: float | None = None,
+    judge_clarity: float | None = None,
+    judge_reasoning: str | None = None,
+    judge_model: str | None = None,
+    judge_raw: str | None = None,
+    task_hash: str | None = None,
 ) -> None:
     """
     Persist one result. status is 'ok', 'error' (model call failed) or
     'judge_error' (answer exists, scoring failed). Only 'ok' rows count in statistics,
     so non-ok rows should carry NULL for the values that could not be measured.
+    The judge_* values and task_hash record how the result came about (see traceability).
     """
     with get_connection() as conn:
         conn.execute(
             """INSERT INTO results
                (run_id, model_id, task_id, run_index, model_answer,
-                correctness_score, latency_ms, status, error_message)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                correctness_score, latency_ms, status, error_message,
+                judge_correctness, judge_completeness, judge_clarity, judge_reasoning,
+                judge_model, judge_raw, task_hash)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (run_id, model_id, task_id, run_index, model_answer,
-             correctness_score, latency_ms, status, error_message),
+             correctness_score, latency_ms, status, error_message,
+             judge_correctness, judge_completeness, judge_clarity, judge_reasoning,
+             judge_model, judge_raw, task_hash),
         )
 
 
@@ -323,15 +383,28 @@ def get_model_detail(model_id: str, scope: Scope = "all") -> dict[str, Any]:
             f"""SELECT r.task_id, t.category, t.prompt, t.reference_answer,
                        r.run_id, r.run_index, r.model_answer,
                        r.correctness_score, r.latency_ms,
-                       r.status, r.error_message
+                       r.status, r.error_message,
+                       r.judge_correctness, r.judge_completeness, r.judge_clarity,
+                       r.judge_reasoning, r.judge_model, r.judge_raw,
+                       r.task_hash, t.scoring_method
                 FROM results r JOIN tasks t ON t.id = r.task_id
                 WHERE r.model_id = ? {scope_sql}
                 ORDER BY t.category, r.task_id, r.run_id, r.run_index""",
             (model_id,),
         ).fetchall()
 
+    task_results = []
+    for row in task_rows:
+        result = dict(row)
+        # True when the task was edited after this result was made. Unknown (old rows
+        # without a stored hash) counts as unchanged.
+        stored = result["task_hash"]
+        result["task_changed"] = stored is not None and stored != task_hash(result)
+        del result["scoring_method"]
+        task_results.append(result)
+
     return {
         "model_id": model_id,
         "category_scores": [dict(r) for r in cat_rows],
-        "task_results": [dict(r) for r in task_rows],
+        "task_results": task_results,
     }
