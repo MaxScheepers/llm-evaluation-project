@@ -236,6 +236,40 @@ def test_judge_prompt_contains_question_reference_and_answer(monkeypatch):
     assert "{question}" not in prompt and "{reference}" not in prompt
 
 
+def _judge_detail(**kw):
+    return asyncio.run(scoring.judge(kw.get("question", "q"), kw.get("reference", "r"), kw.get("answer", "a")))
+
+
+def test_judge_returns_criteria_reasoning_model_and_raw(monkeypatch):
+    content = '{"correctness": 4, "completeness": 5, "clarity": 3, "reasoning": " Fine answer. "}'
+    _patch_judge(monkeypatch, content=content)
+    result = _judge_detail()
+    assert (result.correctness, result.completeness, result.clarity) == (4.0, 5.0, 3.0)
+    assert result.score == 4.0
+    assert result.reasoning == "Fine answer."
+    assert result.model == scoring.JUDGE_MODEL
+    assert result.raw == content
+
+
+def test_judge_missing_reasoning_is_none(monkeypatch):
+    _patch_judge(monkeypatch, content='{"correctness": 4, "completeness": 4, "clarity": 4}')
+    assert _judge_detail().reasoning is None
+
+
+def test_judge_error_keeps_the_raw_output(monkeypatch):
+    _patch_judge(monkeypatch, content="this is not json")
+    with pytest.raises(scoring.JudgeError) as info:
+        _judge()
+    assert info.value.raw == "this is not json"
+
+
+def test_judge_error_without_a_response_has_no_raw(monkeypatch):
+    _patch_judge(monkeypatch, error=ConnectionError("network down"))
+    with pytest.raises(scoring.JudgeError) as info:
+        _judge()
+    assert info.value.raw is None
+
+
 def test_judge_prompt_file_loads():
     assert scoring._JUDGE_PROMPT_PATH.exists()
     formatted = scoring._JUDGE_PROMPT.format(question="q", reference="r", model_answer="m")
@@ -271,10 +305,23 @@ def test_embedding_scoring_runs_off_the_event_loop_thread(monkeypatch):
 
 def test_score_routes_llm_judge(monkeypatch):
     async def fake_judge(question, reference, answer):
-        return 3.5
+        return scoring.JudgeResult(3.5, 4.0, 3.0, 3.5, "ok", "m", "{}")
 
-    monkeypatch.setattr(scoring, "llm_judge", fake_judge)
+    monkeypatch.setattr(scoring, "judge", fake_judge)
     assert asyncio.run(scoring.score("llm_judge", "q", "r", "a")) == 3.5
+
+
+def test_score_detailed_carries_judge_details_only_for_llm_judge(monkeypatch):
+    detail = scoring.JudgeResult(3.5, 4.0, 3.0, 3.5, "ok", "m", "{}")
+
+    async def fake_judge(question, reference, answer):
+        return detail
+
+    monkeypatch.setattr(scoring, "judge", fake_judge)
+    judged = asyncio.run(scoring.score_detailed("llm_judge", "q", "r", "a"))
+    assert judged.score == 3.5 and judged.judge is detail
+    plain = asyncio.run(scoring.score_detailed("exact_match", "q", "Paris", "paris"))
+    assert plain.score == 5.0 and plain.judge is None
 
 
 def test_score_unknown_method_raises():

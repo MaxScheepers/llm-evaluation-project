@@ -13,6 +13,7 @@ import os
 import re
 import asyncio
 import threading
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,29 @@ log = logging.getLogger("scoring")
 
 class JudgeError(Exception):
     """The LLM judge could not produce a valid score (call failed or output unusable)."""
+
+    def __init__(self, message: str, raw: str | None = None):
+        super().__init__(message)
+        self.raw = raw  # the judge's raw output, if the call got that far
+
+
+@dataclass
+class JudgeResult:
+    """One judge verdict: the three criteria, their average, and the judge's reasoning."""
+    score: float
+    correctness: float
+    completeness: float
+    clarity: float
+    reasoning: str | None
+    model: str
+    raw: str
+
+
+@dataclass
+class ScoredAnswer:
+    """A score plus, for llm_judge only, the judge's details."""
+    score: float
+    judge: JudgeResult | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -140,12 +164,13 @@ async def warm_up_judge() -> None:
         resp.raise_for_status()
 
 
-async def llm_judge(question: str, reference: str, model_answer: str) -> float:
+async def judge(question: str, reference: str, model_answer: str) -> JudgeResult:
     """
-    Use a local Ollama LLM to score the answer. Returns the average of
-    correctness, completeness, and clarity (1–5 scale).
-    Raises JudgeError if the call fails or the output is not valid JSON.
-    There is deliberately no fallback to another scoring method.
+    Use a local Ollama LLM to score the answer on correctness, completeness and clarity
+    (1–5 each). The score is their average.
+    Raises JudgeError if the call fails or the output is not valid JSON; the error keeps
+    the raw judge output when there is one. There is deliberately no fallback to another
+    scoring method.
     """
     prompt = _JUDGE_PROMPT.format(
         question=question,
@@ -153,46 +178,65 @@ async def llm_judge(question: str, reference: str, model_answer: str) -> float:
         model_answer=model_answer,
     )
 
+    raw: str | None = None
     try:
         raw = (await with_retry(lambda: _ollama_judge_call(prompt), attempts=attempts_for("ollama"), label="judge")).strip()
 
         # Strip markdown code fences if present
-        raw = re.sub(r"^```(?:json)?\s*", "", raw)
-        raw = re.sub(r"\s*```$", "", raw)
+        cleaned = re.sub(r"^```(?:json)?\s*", "", raw)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
 
-        data: dict[str, Any] = json.loads(raw)
-        scores = [
-            float(data.get("correctness", 3)),
-            float(data.get("completeness", 3)),
-            float(data.get("clarity", 3)),
-        ]
+        data: dict[str, Any] = json.loads(cleaned)
         # Clamp each criterion to the 1–5 scale. The LLM may return out-of-range values.
-        scores = [min(5.0, max(1.0, s)) for s in scores]
-        return round(sum(scores) / len(scores), 3)
+        correctness, completeness, clarity = (
+            min(5.0, max(1.0, float(data.get(key, 3))))
+            for key in ("correctness", "completeness", "clarity")
+        )
+        reasoning = data.get("reasoning")
+        return JudgeResult(
+            score=round((correctness + completeness + clarity) / 3, 3),
+            correctness=correctness,
+            completeness=completeness,
+            clarity=clarity,
+            reasoning=reasoning.strip() if isinstance(reasoning, str) and reasoning.strip() else None,
+            model=JUDGE_MODEL,
+            raw=raw,
+        )
     except Exception as e:
-        raise JudgeError(f"{type(e).__name__}: {e}") from e
+        raise JudgeError(f"{type(e).__name__}: {e}", raw=raw) from e
+
+
+async def llm_judge(question: str, reference: str, model_answer: str) -> float:
+    """The judge's average score alone (1–5). See judge() for the details."""
+    return (await judge(question, reference, model_answer)).score
 
 
 # ---------------------------------------------------------------------------
 # Unified dispatcher
 # ---------------------------------------------------------------------------
 
-async def score(
+async def score_detailed(
     method: str,
     question: str,
     reference: str,
     model_answer: str,
-) -> float:
+) -> ScoredAnswer:
     """
-    Dispatch to the correct scoring method.
-    Always returns a float in [0, 5].
+    Dispatch to the correct scoring method. The score is always a float in [0, 5].
+    For llm_judge the judge's details come along.
     """
     if method == "exact_match":
-        return exact_match(reference, model_answer)
+        return ScoredAnswer(exact_match(reference, model_answer))
     elif method == "embedding_similarity":
         # CPU-bound and synchronous: run it off the event loop so other calls keep going.
-        return await asyncio.to_thread(embedding_similarity, reference, model_answer)
+        return ScoredAnswer(await asyncio.to_thread(embedding_similarity, reference, model_answer))
     elif method == "llm_judge":
-        return await llm_judge(question, reference, model_answer)
+        result = await judge(question, reference, model_answer)
+        return ScoredAnswer(result.score, result)
     else:
         raise ValueError(f"Unknown scoring method: {method!r}")
+
+
+async def score(method: str, question: str, reference: str, model_answer: str) -> float:
+    """Like score_detailed, but only the score."""
+    return (await score_detailed(method, question, reference, model_answer)).score
