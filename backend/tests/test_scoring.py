@@ -327,3 +327,14 @@ def test_score_detailed_carries_judge_details_only_for_llm_judge(monkeypatch):
 def test_score_unknown_method_raises():
     with pytest.raises(ValueError):
         asyncio.run(scoring.score("does_not_exist", "q", "r", "a"))
+
+
+def test_judge_prompt_hash_follows_the_prompt_text():
+    import hashlib
+    assert len(scoring.JUDGE_PROMPT_HASH) == 16
+    expected = hashlib.sha256(scoring._JUDGE_PROMPT.encode("utf-8")).hexdigest()[:16]
+    assert scoring.JUDGE_PROMPT_HASH == expected
+
+
+def test_judge_prompt_caps_correctness_for_forbidden_behaviour():
+    assert "caps correctness at 2" in scoring._JUDGE_PROMPT

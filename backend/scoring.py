@@ -12,6 +12,7 @@ import logging
 import os
 import re
 import asyncio
+import hashlib
 import threading
 from dataclasses import dataclass
 from functools import lru_cache
@@ -130,6 +131,9 @@ JUDGE_TIMEOUT_S = 300.0
 # resolves the same locally and inside the Docker image (COPY . . in backend/Dockerfile).
 _JUDGE_PROMPT_PATH = Path(__file__).parent / "prompts" / "judge_prompt.txt"
 _JUDGE_PROMPT = _JUDGE_PROMPT_PATH.read_text(encoding="utf-8")
+# Fingerprint of the prompt text. A run stores it, so results made with an older prompt
+# stay recognisable after the prompt is edited.
+JUDGE_PROMPT_HASH = hashlib.sha256(_JUDGE_PROMPT.encode("utf-8")).hexdigest()[:16]
 
 
 async def _ollama_judge_call(prompt: str) -> str:
