@@ -16,8 +16,12 @@ DB_PATH = Path(__file__).parent / "results" / "eval.db"
 # Consistency (std across repetitions) is only meaningful with enough repetitions.
 MIN_REPS_FOR_CONSISTENCY = 3
 
-# "all":  every run together.  "last": only the most recent completed run.
-Scope = Literal["all", "last"]
+# Dataset that tasks and runs belong to when none is given (and for rows from before datasets existed).
+DEFAULT_DATASET = "basic"
+
+# "all": every run together.  "last": the most recent completed run (per dataset).
+# An int: exactly that run.
+Scope = Literal["all", "last"] | int
 
 
 def get_connection() -> sqlite3.Connection:
@@ -45,7 +49,8 @@ def init_db() -> None:
                 category         TEXT NOT NULL,  -- 'factual' | 'reasoning' | 'code' | 'summarization'
                 prompt           TEXT NOT NULL,
                 reference_answer TEXT NOT NULL,
-                scoring_method   TEXT NOT NULL   -- 'exact_match' | 'embedding_similarity' | 'llm_judge'
+                scoring_method   TEXT NOT NULL,  -- 'exact_match' | 'embedding_similarity' | 'llm_judge'
+                dataset          TEXT NOT NULL DEFAULT 'basic'
             );
 
             CREATE TABLE IF NOT EXISTS runs (
@@ -55,7 +60,9 @@ def init_db() -> None:
                 status      TEXT DEFAULT 'running',  -- 'running' | 'completed' | 'failed'
                 repetitions INTEGER NOT NULL DEFAULT 1,
                 tasks_per_category INTEGER,  -- NULL = all tasks
-                judge_model TEXT             -- NULL = the run used no llm_judge task
+                judge_model TEXT,            -- NULL = the run used no llm_judge task
+                judge_prompt_hash TEXT,      -- fingerprint of the judge prompt used
+                dataset     TEXT NOT NULL DEFAULT 'basic'
             );
 
             CREATE TABLE IF NOT EXISTS results (
@@ -129,6 +136,13 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE runs ADD COLUMN tasks_per_category INTEGER")
     if "judge_model" not in run_cols:
         conn.execute("ALTER TABLE runs ADD COLUMN judge_model TEXT")
+    if "judge_prompt_hash" not in run_cols:
+        conn.execute("ALTER TABLE runs ADD COLUMN judge_prompt_hash TEXT")
+    if "dataset" not in run_cols:
+        conn.execute(f"ALTER TABLE runs ADD COLUMN dataset TEXT NOT NULL DEFAULT '{DEFAULT_DATASET}'")
+    task_cols = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}
+    if "dataset" not in task_cols:
+        conn.execute(f"ALTER TABLE tasks ADD COLUMN dataset TEXT NOT NULL DEFAULT '{DEFAULT_DATASET}'")
 
 
 # ---------------------------------------------------------------------------
@@ -155,11 +169,12 @@ def get_all_models() -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 def upsert_tasks(tasks: list[dict[str, Any]]) -> None:
+    rows = [{"dataset": DEFAULT_DATASET, **t} for t in tasks]
     with get_connection() as conn:
         conn.executemany(
-            """INSERT OR REPLACE INTO tasks (id, category, prompt, reference_answer, scoring_method)
-               VALUES (:id, :category, :prompt, :reference_answer, :scoring_method)""",
-            tasks,
+            """INSERT OR REPLACE INTO tasks (id, category, prompt, reference_answer, scoring_method, dataset)
+               VALUES (:id, :category, :prompt, :reference_answer, :scoring_method, :dataset)""",
+            rows,
         )
 
 
@@ -188,11 +203,14 @@ def create_run(
     repetitions: int = 1,
     tasks_per_category: int | None = None,
     judge_model: str | None = None,
+    dataset: str = DEFAULT_DATASET,
+    judge_prompt_hash: str | None = None,
 ) -> int:
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO runs (repetitions, tasks_per_category, judge_model) VALUES (?, ?, ?)",
-            (repetitions, tasks_per_category, judge_model),
+            "INSERT INTO runs (repetitions, tasks_per_category, judge_model, dataset, judge_prompt_hash) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (repetitions, tasks_per_category, judge_model, dataset, judge_prompt_hash),
         )
         return cur.lastrowid
 
@@ -263,13 +281,33 @@ def insert_result(
         )
 
 
-def _scope_clause(scope: str) -> str:
-    """SQL fragment restricting results (alias r) to a scope. Never built from user text."""
+def _scope_filter(scope: Scope, dataset: str | None = None) -> tuple[str, dict[str, Any]]:
+    """
+    SQL fragment (results alias r) and named parameters that restrict results to a dataset
+    and a scope. The fragment is never built from user text; values go in as parameters.
+
+    Scope "last" is the latest completed run of the dataset, or, without a dataset, the
+    latest completed run of every dataset.
+    """
+    sql = ""
+    params: dict[str, Any] = {}
+    if dataset is not None:
+        sql += " AND r.run_id IN (SELECT id FROM runs WHERE dataset = :dataset)"
+        params["dataset"] = dataset
+
     if scope == "all":
-        return ""
-    if scope == "last":
-        return "AND r.run_id = (SELECT MAX(id) FROM runs WHERE status = 'completed')"
-    raise ValueError(f"Unknown scope: {scope!r}")
+        pass
+    elif scope == "last":
+        if dataset is not None:
+            sql += " AND r.run_id = (SELECT MAX(id) FROM runs WHERE status = 'completed' AND dataset = :dataset)"
+        else:
+            sql += " AND r.run_id IN (SELECT MAX(id) FROM runs WHERE status = 'completed' GROUP BY dataset)"
+    elif isinstance(scope, int) and not isinstance(scope, bool):
+        sql += " AND r.run_id = :scope_run"
+        params["scope_run"] = scope
+    else:
+        raise ValueError(f"Unknown scope: {scope!r}")
+    return sql, params
 
 
 def _overall_score(row: dict[str, Any], use_consistency: bool) -> float:
@@ -284,18 +322,20 @@ def _overall_score(row: dict[str, Any], use_consistency: bool) -> float:
     return round(row["correctness"], 3)
 
 
-def get_leaderboard(scope: Scope = "all") -> list[dict[str, Any]]:
+def get_leaderboard(scope: Scope = "all", dataset: str | None = None) -> list[dict[str, Any]]:
     """
-    Aggregate per-model stats from rows with status='ok' only.
+    Aggregate per-model stats from rows with status='ok' only, for one dataset
+    (None = all datasets pooled; get_allrounder weights datasets equally instead).
 
     scope="all":  all runs together. scope="last": the latest completed run.
+    scope=<int>:  exactly that run.
     Correctness and latency use every ok row. Consistency is the std across
     repetitions within one run, and only for runs with >= MIN_REPS_FOR_CONSISTENCY
     repetitions and tasks with >= 2 valid repetitions; otherwise it is None.
     Weights are the same for the whole table: if any model lacks a consistency
     value, consistency is left out of every overall score. Latency is not scored.
     """
-    scope_sql = _scope_clause(scope)
+    scope_sql, params = _scope_filter(scope, dataset)
     query = f"""
         WITH base AS (
             SELECT r.model_id, r.task_id, r.run_id, r.correctness_score, r.latency_ms,
@@ -354,7 +394,7 @@ def get_leaderboard(scope: Scope = "all") -> list[dict[str, Any]]:
         LEFT JOIN consistency c ON c.model_id = pm.model_id
     """
     with get_connection() as conn:
-        rows = [dict(r) for r in conn.execute(query, {"min_reps": MIN_REPS_FOR_CONSISTENCY})]
+        rows = [dict(r) for r in conn.execute(query, {**params, "min_reps": MIN_REPS_FOR_CONSISTENCY})]
 
     use_consistency = bool(rows) and all(r["consistency_std"] is not None for r in rows)
     for r in rows:
@@ -364,19 +404,20 @@ def get_leaderboard(scope: Scope = "all") -> list[dict[str, Any]]:
     return rows
 
 
-def get_model_detail(model_id: str, scope: Scope = "all") -> dict[str, Any]:
+def get_model_detail(model_id: str, scope: Scope = "all", dataset: str | None = None) -> dict[str, Any]:
     """
     Per-category scores (ok rows only) and all individual results for one model,
-    restricted to the same scope as the leaderboard.
+    restricted to the same dataset and scope as the leaderboard.
     """
-    scope_sql = _scope_clause(scope)
+    scope_sql, params = _scope_filter(scope, dataset)
+    params["model_id"] = model_id
     with get_connection() as conn:
         cat_rows = conn.execute(
             f"""SELECT t.category, ROUND(AVG(r.correctness_score), 3) AS avg_score
                 FROM results r JOIN tasks t ON t.id = r.task_id
-                WHERE r.model_id = ? AND r.status = 'ok' {scope_sql}
+                WHERE r.model_id = :model_id AND r.status = 'ok' {scope_sql}
                 GROUP BY t.category""",
-            (model_id,),
+            params,
         ).fetchall()
 
         task_rows = conn.execute(
@@ -388,23 +429,126 @@ def get_model_detail(model_id: str, scope: Scope = "all") -> dict[str, Any]:
                        r.judge_reasoning, r.judge_model, r.judge_raw,
                        r.task_hash, t.scoring_method
                 FROM results r JOIN tasks t ON t.id = r.task_id
-                WHERE r.model_id = ? {scope_sql}
+                WHERE r.model_id = :model_id {scope_sql}
                 ORDER BY t.category, r.task_id, r.run_id, r.run_index""",
-            (model_id,),
+            params,
         ).fetchall()
-
-    task_results = []
-    for row in task_rows:
-        result = dict(row)
-        # True when the task was edited after this result was made. Unknown (old rows
-        # without a stored hash) counts as unchanged.
-        stored = result["task_hash"]
-        result["task_changed"] = stored is not None and stored != task_hash(result)
-        del result["scoring_method"]
-        task_results.append(result)
 
     return {
         "model_id": model_id,
         "category_scores": [dict(r) for r in cat_rows],
-        "task_results": task_results,
+        "task_results": [_with_task_changed(r) for r in task_rows],
     }
+
+
+def _with_task_changed(row: sqlite3.Row) -> dict[str, Any]:
+    """Result row as a dict, plus task_changed: the task was edited after the result was made.
+    Results without a stored hash (old rows) count as unchanged."""
+    result = dict(row)
+    stored = result["task_hash"]
+    result["task_changed"] = stored is not None and stored != task_hash(result)
+    del result["scoring_method"]
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Allrounder: all datasets with equal weight
+# ---------------------------------------------------------------------------
+
+def _datasets_with_results() -> list[str]:
+    with get_connection() as conn:
+        rows = conn.execute(
+            """SELECT DISTINCT runs.dataset FROM runs
+               JOIN results ON results.run_id = runs.id ORDER BY runs.dataset"""
+        ).fetchall()
+    return [r["dataset"] for r in rows]
+
+
+def get_allrounder(scope: Scope = "all") -> list[dict[str, Any]]:
+    """
+    How good a model is across datasets: the leaderboard of every dataset is computed
+    on its own, then each model's values are averaged with equal weight per dataset.
+    A dataset with many tasks does not outweigh one with few.
+
+    scope is "all" or "last" (a single run belongs to one dataset, so it has no allrounder).
+    Consistency is averaged only if every dataset has it for the model; otherwise None.
+    """
+    if scope not in ("all", "last"):
+        raise ValueError(f"Allrounder needs scope 'all' or 'last', got {scope!r}")
+
+    boards = [rows for rows in (get_leaderboard(scope, d) for d in _datasets_with_results()) if rows]
+    by_model: dict[str, list[dict[str, Any]]] = {}
+    for rows in boards:
+        for row in rows:
+            by_model.setdefault(row["model_id"], []).append(row)
+
+    def mean(values: list[float]) -> float:
+        return sum(values) / len(values)
+
+    result = []
+    for model_id, rs in by_model.items():
+        stds = [r["consistency_std"] for r in rs]
+        has_consistency = len(rs) == len(boards) and all(v is not None for v in stds)
+        result.append({
+            "model_id": model_id,
+            "name": rs[0]["name"],
+            "type": rs[0]["type"],
+            "correctness": mean([r["correctness"] for r in rs]),
+            "latency_ms": mean([r["latency_ms"] for r in rs]),
+            "consistency_std": mean(stds) if has_consistency else None,
+            "n_consistency_tasks": sum(r["n_consistency_tasks"] for r in rs),
+            "consistency_in_score": all(r["consistency_in_score"] for r in rs),
+            "n_valid": sum(r["n_valid"] for r in rs),
+            "n_total": sum(r["n_total"] for r in rs),
+            "overall_score": round(mean([r["overall_score"] for r in rs]), 3),
+            "n_datasets": len(rs),
+            "n_datasets_total": len(boards),
+        })
+    result.sort(key=lambda r: r["overall_score"], reverse=True)
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Tasks and runs for the UI
+# ---------------------------------------------------------------------------
+
+def get_task_stats() -> dict[str, dict[str, Any]]:
+    """Per task over all runs: how many results are valid and their average score."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            """SELECT task_id, COUNT(*) AS n_valid, AVG(correctness_score) AS avg_score
+               FROM results WHERE status = 'ok' AND correctness_score IS NOT NULL
+               GROUP BY task_id"""
+        ).fetchall()
+    return {r["task_id"]: {"n_valid": r["n_valid"], "avg_score": r["avg_score"]} for r in rows}
+
+
+def get_run(run_id: int) -> dict[str, Any] | None:
+    with get_connection() as conn:
+        row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def get_run_results(run_id: int) -> list[dict[str, Any]]:
+    """Every result of one run, with model, task and judge details. Nothing is aggregated."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            """SELECT r.id, r.model_id, m.name AS model_name, m.type AS model_type,
+                      r.task_id, t.category, t.prompt, t.reference_answer, t.scoring_method,
+                      r.run_index, r.model_answer, r.correctness_score, r.latency_ms,
+                      r.status, r.error_message,
+                      r.judge_correctness, r.judge_completeness, r.judge_clarity,
+                      r.judge_reasoning, r.judge_model, r.judge_raw,
+                      r.task_hash, r.scored_at
+               FROM results r
+               JOIN tasks t  ON t.id = r.task_id
+               JOIN models m ON m.id = r.model_id
+               WHERE r.run_id = ?
+               ORDER BY t.category, r.task_id, m.name, r.run_index""",
+            (run_id,),
+        ).fetchall()
+    results = []
+    for row in rows:
+        result = _with_task_changed(row)
+        results.append(result)
+    return results

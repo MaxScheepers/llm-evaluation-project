@@ -3,25 +3,28 @@ FastAPI application for the LLM Evaluation Framework.
 
 Endpoints:
   GET  /models              — list registered models
-  GET  /tasks               — list all tasks
-  POST /run                 — trigger a full evaluation run (async background task)
+  GET  /datasets            — list task datasets
+  GET  /tasks               — tasks (optionally of one dataset) with average scores
+  POST /run                 — trigger a full evaluation run on one dataset (background task)
+  GET  /run/plan            — what a run would do
   POST /run/cancel          — cancel the currently running evaluation
-  GET  /results             — aggregated leaderboard
+  GET  /results             — leaderboard of one dataset, or the allrounder over all datasets
   GET  /results/{model_id}  — detailed results for one model
   GET  /runs                — list all evaluation runs with status
+  GET  /runs/{run_id}       — one run with every single result
 """
 
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 import database as db
-from evaluator import plan_run, run_evaluation
+from evaluator import UnknownDatasetError, load_datasets, load_tasks, plan_run, run_evaluation, sync_tasks
 from models import build_default_models
 
 logging.basicConfig(
@@ -35,6 +38,7 @@ log = logging.getLogger("api")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
+    sync_tasks()  # a broken dataset file (duplicate id, missing key) stops the start here
     cleaned = db.fail_stale_runs()
     if cleaned:
         log.warning("%d stale run(s) from previous session marked as failed.", cleaned)
@@ -61,6 +65,7 @@ _active_task: asyncio.Task | None = None
 
 
 class RunConfig(BaseModel):
+    dataset: str = Field(min_length=1)  # no default: every run needs an explicit dataset
     repetitions: int = Field(default=1, ge=1, le=5)
     tasks_per_category: int = Field(default=3, ge=1, le=10)
 
@@ -74,6 +79,7 @@ async def _run_evaluation_bg(config: RunConfig) -> None:
     models = build_default_models()
     try:
         run_id = await run_evaluation(
+            dataset=config.dataset,
             models=models,
             repetitions=config.repetitions,
             tasks_per_category=config.tasks_per_category,
@@ -99,19 +105,56 @@ async def list_models() -> list[dict[str, Any]]:
     return db.get_all_models()
 
 
+def _require_dataset(dataset: str) -> list[dict[str, Any]]:
+    """The tasks of a dataset, or a 404 naming the datasets that exist."""
+    try:
+        return load_tasks(dataset)
+    except UnknownDatasetError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+def _resolve_scope(scope: db.Scope, run: int | None) -> db.Scope:
+    """A run id wins over the last/all scope."""
+    return run if run is not None else scope
+
+
+@app.get("/datasets", response_model=list[dict[str, Any]])
+async def list_datasets() -> list[dict[str, Any]]:
+    result = []
+    for name, tasks in load_datasets().items():
+        categories: dict[str, int] = {}
+        for task in tasks:
+            categories[task["category"]] = categories.get(task["category"], 0) + 1
+        result.append({"name": name, "n_tasks": len(tasks), "categories": categories})
+    return result
+
+
 @app.get("/tasks", response_model=list[dict[str, Any]])
-async def list_tasks() -> list[dict[str, Any]]:
-    return db.get_all_tasks()
+async def list_tasks(dataset: str | None = None) -> list[dict[str, Any]]:
+    """Tasks from the dataset files, with the average score over all valid results."""
+    if dataset is None:
+        tasks = [t for ts in load_datasets().values() for t in ts]
+    else:
+        tasks = _require_dataset(dataset)
+    stats = db.get_task_stats()
+    return [
+        {**t, "n_valid": stats.get(t["id"], {}).get("n_valid", 0), "avg_score": stats.get(t["id"], {}).get("avg_score")}
+        for t in sorted(tasks, key=lambda t: (t["dataset"], t["category"], t["id"]))
+    ]
 
 
 @app.post("/run", status_code=202)
-async def trigger_run(config: RunConfig = RunConfig()) -> dict[str, str]:
+async def trigger_run(config: RunConfig) -> dict[str, str]:
     global _active_run_id, _active_task
     if _active_task is not None and not _active_task.done():
         log.warning("Run triggered but one is already in progress — rejected.")
         raise HTTPException(status_code=409, detail="An evaluation run is already in progress.")
 
-    log.info("Evaluation run triggered — reps=%d tasks_per_cat=%d", config.repetitions, config.tasks_per_category)
+    _require_dataset(config.dataset)
+    log.info(
+        "Evaluation run triggered — dataset=%s reps=%d tasks_per_cat=%d",
+        config.dataset, config.repetitions, config.tasks_per_category,
+    )
     _active_run_id = -1
     _active_task = asyncio.create_task(_run_evaluation_bg(config))
     return {"status": "started", "message": "Evaluation run triggered. Poll /runs for progress."}
@@ -119,11 +162,13 @@ async def trigger_run(config: RunConfig = RunConfig()) -> dict[str, str]:
 
 @app.get("/run/plan", response_model=dict[str, Any])
 async def get_run_plan(
+    dataset: str = Query(min_length=1),
     repetitions: int = Query(default=1, ge=1, le=5),
     tasks_per_category: int = Query(default=3, ge=1, le=10),
 ) -> dict[str, Any]:
     """What a run with these settings would do: models, task count, evaluations, judge calls."""
-    return plan_run(build_default_models(), repetitions, tasks_per_category)
+    _require_dataset(dataset)
+    return plan_run(build_default_models(), repetitions, tasks_per_category, dataset)
 
 
 @app.post("/run/cancel", status_code=200)
@@ -148,15 +193,35 @@ async def reset_results() -> dict[str, str]:
 
 
 @app.get("/results", response_model=list[dict[str, Any]])
-async def get_leaderboard(scope: db.Scope = "all") -> list[dict[str, Any]]:
-    return db.get_leaderboard(scope)
+async def get_leaderboard(
+    dataset: str | None = None,
+    scope: Literal["all", "last"] = "all",
+    run: int | None = Query(default=None, ge=1),
+) -> list[dict[str, Any]]:
+    """
+    Leaderboard of one dataset. Without a dataset: the allrounder, which averages the
+    datasets with equal weight (scope all or last only; a single run has one dataset).
+    """
+    if dataset is not None:
+        _require_dataset(dataset)
+        return db.get_leaderboard(_resolve_scope(scope, run), dataset)
+    if run is not None:
+        raise HTTPException(status_code=422, detail="A single run needs a dataset (it belongs to one).")
+    return db.get_allrounder(scope)
 
 
-# ":path" because model ids can contain a slash (e.g. "groq-qwen/qwen3.8-27b"). A
-# percent-encoded slash (%2F) is decoded before routing, so a plain {model_id} would not match.
 @app.get("/results/{model_id:path}", response_model=dict[str, Any])
-async def get_model_results(model_id: str, scope: db.Scope = "all") -> dict[str, Any]:
-    detail = db.get_model_detail(model_id, scope)
+async def get_model_results(
+    model_id: str,
+    dataset: str | None = None,
+    scope: Literal["all", "last"] = "all",
+    run: int | None = Query(default=None, ge=1),
+) -> dict[str, Any]:
+    # ":path" because model ids can contain a slash (e.g. "groq-qwen/qwen3.8-27b"). A
+    # percent-encoded slash (%2F) is decoded before routing, so a plain {model_id} would not match.
+    if dataset is not None:
+        _require_dataset(dataset)
+    detail = db.get_model_detail(model_id, _resolve_scope(scope, run), dataset)
     if not detail["category_scores"] and not detail["task_results"]:
         raise HTTPException(status_code=404, detail=f"No results found for model '{model_id}'.")
     return detail
@@ -166,10 +231,19 @@ async def get_model_results(model_id: str, scope: db.Scope = "all") -> dict[str,
 async def list_runs() -> list[dict[str, Any]]:
     with db.get_connection() as conn:
         rows = conn.execute(
-            "SELECT id, status, started_at, finished_at, repetitions, tasks_per_category, judge_model "
-            "FROM runs ORDER BY id DESC"
+            "SELECT id, status, started_at, finished_at, repetitions, tasks_per_category, "
+            "judge_model, judge_prompt_hash, dataset FROM runs ORDER BY id DESC"
         ).fetchall()
     return [dict(r) for r in rows]
+
+
+@app.get("/runs/{run_id}", response_model=dict[str, Any])
+async def get_run(run_id: int) -> dict[str, Any]:
+    """One run with all its results: answers, scores, judge verdicts. Nothing aggregated."""
+    run = db.get_run(run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found.")
+    return {"run": run, "results": db.get_run_results(run_id)}
 
 
 @app.get("/health")

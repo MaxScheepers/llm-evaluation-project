@@ -1,23 +1,38 @@
-"""API route tests with a temporary database (no network, no models)."""
+"""API route tests with a temporary database and temporary datasets (no network, no models)."""
+
+import json
 
 import pytest
 from fastapi.testclient import TestClient
 
 import database as db
+import evaluator
 import main
+
+MODEL = "groq-qwen/qwen3.8-27b"  # model ids can contain a slash
+
+
+def _task(task_id, category="factual", dataset_method="exact_match"):
+    return {"id": task_id, "category": category, "prompt": f"prompt {task_id}",
+            "reference_answer": "r", "scoring_method": dataset_method}
 
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "eval.db")
+    datasets = tmp_path / "datasets"
+    datasets.mkdir()
+    (datasets / "basic.json").write_text(json.dumps([_task("t1"), _task("t2", "code")]), encoding="utf-8")
+    (datasets / "hard.json").write_text(json.dumps([_task("h1")]), encoding="utf-8")
+    monkeypatch.setattr(evaluator, "DATASETS_DIR", datasets)
+
     db.init_db()
-    db.upsert_tasks([{"id": "t1", "category": "factual", "prompt": "p",
-                      "reference_answer": "r", "scoring_method": "exact_match"}])
-    # Model ids can contain a slash, e.g. Groq's "qwen/qwen3.8-27b".
-    db.upsert_model("groq-qwen/qwen3.8-27b", "groq-qwen/qwen3.8-27b", "groq", "cloud")
-    run_id = db.create_run()
-    db.finish_run(run_id, "completed")
-    db.insert_result(run_id, "groq-qwen/qwen3.8-27b", "t1", 0, "ans", 5.0, 100.0)
+    evaluator.sync_tasks()
+    db.upsert_model(MODEL, MODEL, "groq", "cloud")
+    for dataset, task_id, score in [("basic", "t1", 4.0), ("hard", "h1", 2.0)]:
+        run_id = db.create_run(dataset=dataset)
+        db.finish_run(run_id, "completed")
+        db.insert_result(run_id, MODEL, task_id, 0, "ans", score, 100.0)
     return TestClient(main.app)
 
 
@@ -25,7 +40,7 @@ def test_model_detail_works_for_an_id_with_an_encoded_slash(client):
     # The browser sends encodeURIComponent(id): the slash arrives as %2F.
     resp = client.get("/results/groq-qwen%2Fqwen3.8-27b?scope=all")
     assert resp.status_code == 200
-    assert resp.json()["model_id"] == "groq-qwen/qwen3.8-27b"
+    assert resp.json()["model_id"] == MODEL
 
 
 def test_model_detail_works_for_an_id_with_a_plain_slash(client):
@@ -34,3 +49,67 @@ def test_model_detail_works_for_an_id_with_a_plain_slash(client):
 
 def test_model_detail_unknown_model_is_404(client):
     assert client.get("/results/nope%2Fnope?scope=all").status_code == 404
+
+
+def test_datasets_list_names_counts_and_categories(client):
+    by_name = {d["name"]: d for d in client.get("/datasets").json()}
+    assert by_name["basic"]["n_tasks"] == 2
+    assert by_name["basic"]["categories"] == {"factual": 1, "code": 1}
+    assert by_name["hard"]["n_tasks"] == 1
+
+
+def test_tasks_can_be_filtered_by_dataset_and_carry_stats(client):
+    tasks = client.get("/tasks?dataset=basic").json()
+    assert [t["id"] for t in tasks] == ["t2", "t1"]  # sorted by category, then id
+    t1 = next(t for t in tasks if t["id"] == "t1")
+    assert t1["avg_score"] == 4.0 and t1["n_valid"] == 1 and t1["dataset"] == "basic"
+    assert next(t for t in tasks if t["id"] == "t2")["avg_score"] is None
+
+
+def test_tasks_without_dataset_lists_all_datasets(client):
+    assert {t["id"] for t in client.get("/tasks").json()} == {"t1", "t2", "h1"}
+
+
+def test_unknown_dataset_is_404(client):
+    assert client.get("/tasks?dataset=nope").status_code == 404
+    assert client.get("/results?dataset=nope").status_code == 404
+
+
+def test_leaderboard_of_one_dataset(client):
+    rows = client.get("/results?dataset=hard&scope=all").json()
+    assert rows[0]["correctness"] == 2.0
+
+
+def test_leaderboard_without_dataset_is_the_allrounder(client):
+    rows = client.get("/results?scope=all").json()
+    assert rows[0]["correctness"] == pytest.approx(3.0)  # (4.0 + 2.0) / 2
+    assert rows[0]["n_datasets"] == 2
+
+
+def test_leaderboard_for_a_single_run(client):
+    assert client.get("/results?dataset=basic&run=1").json()[0]["correctness"] == 4.0
+
+
+def test_a_run_without_dataset_is_rejected(client):
+    assert client.get("/results?run=1").status_code == 422
+
+
+def test_run_endpoint_returns_metadata_and_all_results(client):
+    body = client.get("/runs/1").json()
+    assert body["run"]["dataset"] == "basic"
+    assert [r["model_answer"] for r in body["results"]] == ["ans"]
+    assert client.get("/runs/999").status_code == 404
+
+
+def test_runs_list_contains_the_dataset(client):
+    assert {r["dataset"] for r in client.get("/runs").json()} == {"basic", "hard"}
+
+
+def test_starting_a_run_requires_a_dataset(client):
+    assert client.post("/run", json={"repetitions": 1}).status_code == 422
+    assert client.post("/run", json={"dataset": "nope"}).status_code == 404
+
+
+def test_run_plan_requires_a_known_dataset(client):
+    assert client.get("/run/plan").status_code == 422
+    assert client.get("/run/plan?dataset=nope").status_code == 404

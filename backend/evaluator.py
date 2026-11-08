@@ -2,7 +2,7 @@
 Orchestrates a full evaluation run across all models and tasks.
 
 Flow:
-  1. Load tasks from data/tasks.json and upsert into DB.
+  1. Load the chosen dataset from data/datasets/<name>.json and upsert all datasets into DB.
   2. Register all models in DB.
   3. For each model × task × run_index (0, 1, 2):
        - Call model.generate(prompt)
@@ -30,9 +30,11 @@ from database import (
 )
 from models import BaseModel, build_default_models
 from retry import attempts_for, with_retry
-from scoring import JUDGE_MODEL, JudgeError, ScoredAnswer, score_detailed, warm_up_judge
+from scoring import JUDGE_MODEL, JUDGE_PROMPT_HASH, JudgeError, ScoredAnswer, score_detailed, warm_up_judge
 
-TASKS_PATH = Path(__file__).parent.parent / "data" / "tasks.json"
+# One JSON file per dataset; the file name (without .json) is the dataset name.
+DATASETS_DIR = Path(__file__).parent.parent / "data" / "datasets"
+REQUIRED_TASK_KEYS = {"id", "category", "prompt", "reference_answer", "scoring_method"}
 REPETITIONS = 3        # number of times each task is run per model
 TASKS_PER_CATEGORY = 3  # max tasks per category per run (None = all)
 
@@ -45,9 +47,45 @@ JUDGE_PROVIDER = "ollama"
 log = logging.getLogger("evaluator")
 
 
-def load_tasks() -> list[dict[str, Any]]:
-    with open(TASKS_PATH, "r", encoding="utf-8") as f:
-        return json.load(f)
+class UnknownDatasetError(ValueError):
+    """The requested dataset does not exist."""
+
+
+def load_datasets() -> dict[str, list[dict[str, Any]]]:
+    """
+    All datasets by name, each task tagged with its dataset. Task ids must be unique
+    across datasets, because results refer to a task by its id alone.
+    """
+    datasets: dict[str, list[dict[str, Any]]] = {}
+    owner: dict[str, str] = {}
+    for path in sorted(DATASETS_DIR.glob("*.json")):
+        name = path.stem
+        with open(path, "r", encoding="utf-8") as f:
+            tasks = json.load(f)
+        for task in tasks:
+            missing = REQUIRED_TASK_KEYS - task.keys()
+            if missing:
+                raise ValueError(f"Dataset {name!r}: task {task.get('id')!r} lacks {sorted(missing)}")
+            if task["id"] in owner:
+                raise ValueError(
+                    f"Task id {task['id']!r} is in both dataset {owner[task['id']]!r} and {name!r}; "
+                    "ids must be unique across datasets."
+                )
+            owner[task["id"]] = name
+        datasets[name] = [{**task, "dataset": name} for task in tasks]
+    return datasets
+
+
+def load_tasks(dataset: str) -> list[dict[str, Any]]:
+    datasets = load_datasets()
+    if dataset not in datasets:
+        raise UnknownDatasetError(f"Unknown dataset {dataset!r}. Available: {sorted(datasets)}")
+    return datasets[dataset]
+
+
+def sync_tasks() -> None:
+    """Write the tasks of every dataset into the database (the files are the source of truth)."""
+    upsert_tasks([task for tasks in load_datasets().values() for task in tasks])
 
 
 def _limit_tasks(tasks: list[dict[str, Any]], n: int | None) -> list[dict[str, Any]]:
@@ -170,7 +208,7 @@ def _select_run_tasks(
     n: int | None,
 ) -> list[dict[str, Any]]:
     """
-    The tasks a run uses. tasks.json is the source of truth: a task removed from the file
+    The tasks a run uses. The dataset file is the source of truth: a task removed from it
     can still sit in the database (upsert never deletes), and is skipped here. Sorted by
     (category, id) like database.get_all_tasks(), then limited per category.
     """
@@ -183,15 +221,17 @@ def plan_run(
     models: list[BaseModel],
     repetitions: int,
     tasks_per_category: int | None,
+    dataset: str,
 ) -> dict[str, Any]:
     """
     Describe what a run would do, without running it. Uses the same task order and
     limit as run_evaluation, so the numbers match the real run.
     """
-    file_tasks = load_tasks()
+    file_tasks = load_tasks(dataset)
     selected = _select_run_tasks(file_tasks, file_tasks, tasks_per_category)
     judge_tasks = sum(1 for t in selected if t["scoring_method"] == "llm_judge")
     return {
+        "dataset": dataset,
         "models": [{"model_id": m.model_id, "provider": m.provider, "type": m.model_type} for m in models],
         "categories": sorted({t["category"] for t in selected}),
         "tasks": len(selected),
@@ -202,6 +242,7 @@ def plan_run(
 
 
 async def run_evaluation(
+    dataset: str,
     models: list[BaseModel] | None = None,
     limits: dict[str, int] | None = None,
     repetitions: int = REPETITIONS,
@@ -212,6 +253,7 @@ async def run_evaluation(
     Run a full evaluation. Returns the run_id of the completed run.
 
     Args:
+        dataset:              Name of the task dataset to run (a file in data/datasets).
         models:               Override the default model list (useful for testing).
         limits:               Max simultaneous calls per provider (default PROVIDER_LIMITS).
         repetitions:          How many times each task is run per model.
@@ -227,14 +269,22 @@ async def run_evaluation(
     for m in models:
         upsert_model(m.model_id, m.model_id, m.provider, m.model_type)
 
-    # Load and sync tasks (all tasks go into DB; run uses limited subset)
-    raw_tasks = load_tasks()
-    upsert_tasks(raw_tasks)
+    # Load and sync tasks (all datasets go into DB; the run uses a limited subset of one)
+    raw_tasks = load_tasks(dataset)
+    sync_tasks()
     tasks = _select_run_tasks(raw_tasks, get_all_tasks(), tasks_per_category)
 
     uses_judge = any(t["scoring_method"] == "llm_judge" for t in tasks)
-    run_id = create_run(repetitions, tasks_per_category, JUDGE_MODEL if uses_judge else None)
-    log.info("Run #%d started — %d models × %d tasks × %d reps", run_id, len(models), len(tasks), repetitions)
+    run_id = create_run(
+        repetitions, tasks_per_category,
+        judge_model=JUDGE_MODEL if uses_judge else None,
+        dataset=dataset,
+        judge_prompt_hash=JUDGE_PROMPT_HASH if uses_judge else None,
+    )
+    log.info(
+        "Run #%d started — dataset %s, %d models × %d tasks × %d reps",
+        run_id, dataset, len(models), len(tasks), repetitions,
+    )
 
     # One semaphore per provider. Unknown providers get 1 slot.
     effective = {**PROVIDER_LIMITS, **(limits or {})}

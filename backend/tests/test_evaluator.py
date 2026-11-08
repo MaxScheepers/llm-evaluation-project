@@ -253,9 +253,9 @@ def _plan_tasks():
 
 
 def test_plan_run_counts_evaluations_and_judge_calls(monkeypatch, tracker):
-    monkeypatch.setattr(evaluator, "load_tasks", _plan_tasks)
+    monkeypatch.setattr(evaluator, "load_tasks", lambda dataset: _plan_tasks())
     models = [FakeModel("g", "groq", tracker), FakeModel("o", "ollama", tracker)]
-    plan = evaluator.plan_run(models, repetitions=3, tasks_per_category=2)
+    plan = evaluator.plan_run(models, repetitions=3, tasks_per_category=2, dataset="d")
     # 2 categories x 2 tasks (both llm_judge) = 4 tasks
     assert plan["tasks"] == 4
     assert plan["categories"] == ["a", "b"]
@@ -265,8 +265,8 @@ def test_plan_run_counts_evaluations_and_judge_calls(monkeypatch, tracker):
 
 
 def test_plan_run_without_limit_uses_all_tasks(monkeypatch, tracker):
-    monkeypatch.setattr(evaluator, "load_tasks", _plan_tasks)
-    plan = evaluator.plan_run([FakeModel("g", "groq", tracker)], repetitions=1, tasks_per_category=None)
+    monkeypatch.setattr(evaluator, "load_tasks", lambda dataset: _plan_tasks())
+    plan = evaluator.plan_run([FakeModel("g", "groq", tracker)], repetitions=1, tasks_per_category=None, dataset="d")
     assert plan["tasks"] == 6
     assert plan["judge_calls"] == 4  # 2 of 3 tasks per category use the judge
 
@@ -277,8 +277,8 @@ def test_plan_run_picks_the_same_tasks_as_the_run(monkeypatch, tracker):
         {"id": "z", "category": "a", "scoring_method": "exact_match"},
         {"id": "b", "category": "a", "scoring_method": "llm_judge"},
     ]
-    monkeypatch.setattr(evaluator, "load_tasks", lambda: unsorted)
-    plan = evaluator.plan_run([FakeModel("g", "groq", tracker)], repetitions=1, tasks_per_category=1)
+    monkeypatch.setattr(evaluator, "load_tasks", lambda dataset: unsorted)
+    plan = evaluator.plan_run([FakeModel("g", "groq", tracker)], repetitions=1, tasks_per_category=1, dataset="d")
     assert plan["judge_calls"] == 1  # "b" sorts before "z" and is the one that runs
 
 
@@ -286,7 +286,7 @@ def test_tasks_removed_from_the_file_are_not_run_or_counted():
     file_tasks = [{"id": "a1", "category": "a", "scoring_method": "exact_match"}]
     db_tasks = [
         {"id": "a1", "category": "a", "scoring_method": "exact_match"},
-        {"id": "old", "category": "a", "scoring_method": "llm_judge"},  # deleted from tasks.json
+        {"id": "old", "category": "a", "scoring_method": "llm_judge"},  # deleted from the dataset file
     ]
     selected = evaluator._select_run_tasks(file_tasks, db_tasks, None)
     assert [t["id"] for t in selected] == ["a1"]
@@ -349,3 +349,67 @@ def test_every_result_stores_the_task_hash(monkeypatch, tracker, rows):
     monkeypatch.setattr(evaluator, "score_detailed", fake_score)
     _run_one(tracker, TASK)
     assert rows[0]["task_hash"] == evaluator.task_hash(TASK)
+
+
+# ---------------------------------------------------------------------------
+# Datasets: one JSON file per dataset, ids unique across datasets
+# ---------------------------------------------------------------------------
+
+def _write_dataset(directory, name, tasks):
+    import json
+    (directory / f"{name}.json").write_text(json.dumps(tasks), encoding="utf-8")
+
+
+def _task(task_id, category="c"):
+    return {"id": task_id, "category": category, "prompt": "p", "reference_answer": "r", "scoring_method": "exact_match"}
+
+
+@pytest.fixture
+def datasets_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(evaluator, "DATASETS_DIR", tmp_path)
+    return tmp_path
+
+
+def test_datasets_are_loaded_by_file_name_and_tagged(datasets_dir):
+    _write_dataset(datasets_dir, "alpha", [_task("a1")])
+    _write_dataset(datasets_dir, "beta", [_task("b1"), _task("b2")])
+    datasets = evaluator.load_datasets()
+    assert list(datasets) == ["alpha", "beta"]
+    assert [t["dataset"] for t in datasets["beta"]] == ["beta", "beta"]
+
+
+def test_duplicate_task_id_across_datasets_is_rejected(datasets_dir):
+    _write_dataset(datasets_dir, "alpha", [_task("x1")])
+    _write_dataset(datasets_dir, "beta", [_task("x1")])
+    with pytest.raises(ValueError, match="x1"):
+        evaluator.load_datasets()
+
+
+def test_task_with_missing_key_is_rejected(datasets_dir):
+    broken = _task("a1")
+    del broken["reference_answer"]
+    _write_dataset(datasets_dir, "alpha", [broken])
+    with pytest.raises(ValueError, match="reference_answer"):
+        evaluator.load_datasets()
+
+
+def test_unknown_dataset_raises(datasets_dir):
+    _write_dataset(datasets_dir, "alpha", [_task("a1")])
+    with pytest.raises(evaluator.UnknownDatasetError):
+        evaluator.load_tasks("nope")
+
+
+def test_shipped_datasets_are_valid():
+    """The real files in data/datasets load without duplicate ids or missing keys."""
+    datasets = evaluator.load_datasets()
+    assert "basic" in datasets
+    assert all(datasets[name] for name in datasets)
+
+
+def test_bank_classification_references_are_listed_queues():
+    """An exact_match intent task must name a queue that its own prompt offers."""
+    tasks = [t for t in evaluator.load_datasets()["bank_support"] if t["category"] == "intent_classification"]
+    assert tasks
+    for task in tasks:
+        assert task["scoring_method"] == "exact_match"
+        assert task["reference_answer"] in task["prompt"]

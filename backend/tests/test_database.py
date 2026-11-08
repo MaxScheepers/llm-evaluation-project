@@ -239,7 +239,7 @@ def test_migration_adds_trace_columns(tmp_path, monkeypatch):
         result_cols = {r["name"] for r in c.execute("PRAGMA table_info(results)")}
         run_cols = {r["name"] for r in c.execute("PRAGMA table_info(runs)")}
     assert set(db.RESULT_TRACE_COLUMNS) <= result_cols
-    assert {"tasks_per_category", "judge_model"} <= run_cols
+    assert {"tasks_per_category", "judge_model", "judge_prompt_hash"} <= run_cols
 
 
 def test_create_run_stores_task_limit_and_judge_model(tmp_db):
@@ -293,3 +293,160 @@ def test_old_result_without_hash_is_not_flagged(tmp_db):
     db.insert_result(tmp_db, "m1", "t1", 0, "ans", 4.0, 10.0)
     db.upsert_tasks([{**TASK_ROW, "reference_answer": "changed"}])
     assert db.get_model_detail("m1")["task_results"][0]["task_changed"] is False
+
+
+# ---------------------------------------------------------------------------
+# Datasets, single-run scope, allrounder, run results
+# ---------------------------------------------------------------------------
+
+def _dataset_run(dataset, scores, reps=1, status="completed", model_id="m1", task_id="t1"):
+    """A finished run of `dataset` with one result per score."""
+    run_id = db.create_run(repetitions=reps, dataset=dataset)
+    db.finish_run(run_id, status)
+    for i, sc in enumerate(scores):
+        db.insert_result(run_id, model_id, task_id, i, "ans", sc, 100.0)
+    return run_id
+
+
+def test_old_databases_get_the_default_dataset(tmp_path, monkeypatch):
+    path = tmp_path / "old_ds.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE tasks (id TEXT PRIMARY KEY, category TEXT, prompt TEXT, reference_answer TEXT, scoring_method TEXT)")
+    conn.execute("INSERT INTO tasks VALUES ('t','c','p','r','exact_match')")
+    conn.execute("CREATE TABLE runs (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at TEXT, finished_at TEXT, status TEXT)")
+    conn.execute("INSERT INTO runs (status) VALUES ('completed')")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(db, "DB_PATH", path)
+    db.init_db()
+    db.init_db()
+    with db.get_connection() as c:
+        assert c.execute("SELECT dataset FROM tasks").fetchone()[0] == db.DEFAULT_DATASET
+        assert c.execute("SELECT dataset FROM runs").fetchone()[0] == db.DEFAULT_DATASET
+
+
+def test_create_run_stores_the_dataset(tmp_db):
+    run_id = db.create_run(dataset="hard")
+    assert db.get_run(run_id)["dataset"] == "hard"
+
+
+def test_upsert_tasks_defaults_the_dataset_and_keeps_a_given_one(tmp_db):
+    db.upsert_tasks([{**TASK_ROW, "id": "t2", "dataset": "hard"}, {**TASK_ROW, "id": "t3"}])
+    by_id = {t["id"]: t["dataset"] for t in db.get_all_tasks()}
+    assert by_id["t2"] == "hard" and by_id["t3"] == db.DEFAULT_DATASET
+
+
+def test_leaderboard_is_limited_to_one_dataset(tmp_db):
+    db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
+    _dataset_run("basic", [4.0])
+    _dataset_run("hard", [2.0], task_id="h1")
+    assert db.get_leaderboard("all", "basic")[0]["correctness"] == 4.0
+    assert db.get_leaderboard("all", "hard")[0]["correctness"] == 2.0
+    assert db.get_leaderboard("all", "nope") == []
+
+
+def test_scope_last_is_the_latest_run_of_that_dataset(tmp_db):
+    db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
+    _dataset_run("basic", [4.0])
+    _dataset_run("hard", [2.0], task_id="h1")  # newer overall, but another dataset
+    assert db.get_leaderboard("last", "basic")[0]["correctness"] == 4.0
+
+
+def test_scope_run_id_selects_exactly_that_run(tmp_db):
+    first = _dataset_run("basic", [2.0])
+    _dataset_run("basic", [4.0])
+    assert db.get_leaderboard(first, "basic")[0]["correctness"] == 2.0
+    assert db.get_model_detail("m1", first)["category_scores"][0]["avg_score"] == 2.0
+
+
+def test_scope_run_id_works_for_a_failed_run(tmp_db):
+    run_id = _dataset_run("basic", [3.0], status="failed")
+    assert db.get_leaderboard(run_id, "basic")[0]["correctness"] == 3.0
+
+
+def test_bool_is_not_a_run_id(tmp_db):
+    with pytest.raises(ValueError):
+        db.get_leaderboard(True)  # type: ignore[arg-type]
+
+
+def test_allrounder_weights_datasets_equally(tmp_db):
+    db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
+    # basic has three results (avg 5.0), hard has one (2.0). Pooled would give 4.25.
+    _dataset_run("basic", [5.0, 5.0, 5.0])
+    _dataset_run("hard", [2.0], task_id="h1")
+    row = db.get_allrounder("all")[0]
+    assert row["correctness"] == pytest.approx(3.5)  # (5.0 + 2.0) / 2
+    assert row["overall_score"] == pytest.approx(3.5)
+    assert (row["n_datasets"], row["n_datasets_total"]) == (2, 2)
+
+
+def test_allrounder_last_uses_the_last_run_per_dataset(tmp_db):
+    db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
+    _dataset_run("basic", [1.0])
+    _dataset_run("basic", [5.0])
+    _dataset_run("hard", [3.0], task_id="h1")
+    assert db.get_allrounder("last")[0]["correctness"] == pytest.approx(4.0)  # (5 + 3) / 2
+
+
+def test_allrounder_consistency_needs_every_dataset(tmp_db):
+    db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
+    _dataset_run("basic", [4.0, 5.0, 3.0], reps=3)  # has consistency
+    _dataset_run("hard", [2.0], reps=1, task_id="h1")  # has none
+    row = db.get_allrounder("all")[0]
+    assert row["consistency_std"] is None
+
+
+def test_allrounder_rejects_a_run_id_scope(tmp_db):
+    with pytest.raises(ValueError):
+        db.get_allrounder(1)
+
+
+def test_allrounder_is_empty_without_results(tmp_db):
+    assert db.get_allrounder("all") == []
+
+
+def test_model_detail_can_be_limited_to_a_dataset(tmp_db):
+    db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
+    _dataset_run("basic", [4.0])
+    _dataset_run("hard", [2.0], task_id="h1")
+    ids = {r["task_id"] for r in db.get_model_detail("m1", "all", "hard")["task_results"]}
+    assert ids == {"h1"}
+
+
+def test_run_results_list_every_result_with_model_task_and_judge_data(tmp_db):
+    db.insert_result(tmp_db, "m1", "t1", 0, "the answer", 4.0, 10.0,
+                     judge_correctness=4.0, judge_completeness=4.0, judge_clarity=4.0,
+                     judge_reasoning="because", judge_model="jm", judge_raw="{}")
+    db.insert_result(tmp_db, "m1", "t1", 1, None, None, None, status="error", error_message="boom")
+    results = db.get_run_results(tmp_db)
+    assert [r["run_index"] for r in results] == [0, 1]
+    first = results[0]
+    assert first["model_name"] == "m1" and first["model_type"] == "cloud"
+    assert first["prompt"] == "p" and first["reference_answer"] == "r" and first["category"] == "factual"
+    assert first["model_answer"] == "the answer" and first["judge_reasoning"] == "because"
+    assert results[1]["status"] == "error" and results[1]["error_message"] == "boom"
+    assert "scoring_method" not in first
+
+
+def test_run_results_of_another_run_are_not_included(tmp_db):
+    other = _dataset_run("basic", [3.0])
+    db.insert_result(tmp_db, "m1", "t1", 0, "a", 4.0, 1.0)
+    assert [r["correctness_score"] for r in db.get_run_results(other)] == [3.0]
+
+
+def test_get_run_unknown_is_none(tmp_db):
+    assert db.get_run(999) is None
+
+
+def test_task_stats_count_only_ok_results(tmp_db):
+    db.insert_result(tmp_db, "m1", "t1", 0, "a", 4.0, 1.0)
+    db.insert_result(tmp_db, "m1", "t1", 1, "a", 2.0, 1.0)
+    db.insert_result(tmp_db, "m1", "t1", 2, None, None, None, status="error")
+    stats = db.get_task_stats()["t1"]
+    assert stats["n_valid"] == 2 and stats["avg_score"] == 3.0
+
+
+def test_create_run_stores_the_judge_prompt_hash(tmp_db):
+    run_id = db.create_run(judge_model="jm", judge_prompt_hash="abc123")
+    assert db.get_run(run_id)["judge_prompt_hash"] == "abc123"
+    assert db.get_run(db.create_run())["judge_prompt_hash"] is None
