@@ -30,7 +30,7 @@ export default function LeaderboardChart({ data }: Props) {
         <BarChart data={chartData} margin={{ top: 4, right: 16, left: 0, bottom: 4 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
           <XAxis dataKey="name" tick={{ fill: "#9ca3af", fontSize: 12 }} />
-          <YAxis domain={[0, 5]} tick={{ fill: "#9ca3af", fontSize: 12 }} />
+          <YAxis domain={[0, 5]} ticks={[0, 1, 2, 3, 4, 5]} tick={{ fill: "#9ca3af", fontSize: 12 }} />
           <Tooltip
             contentStyle={{ backgroundColor: "#111827", border: "1px solid #374151", borderRadius: 6 }}
             labelStyle={{ color: "#f3f4f6" }}

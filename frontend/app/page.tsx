@@ -32,6 +32,7 @@ function Leaderboard() {
   }, [fetchLeaderboard]);
 
   const handleReset = async () => {
+    if (!window.confirm("Delete all results and runs? This cannot be undone.")) return;
     await api.resetResults();
     setData([]);
   };

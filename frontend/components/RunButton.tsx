@@ -8,6 +8,10 @@ interface Props {
   onRunComplete: () => void;
 }
 
+// How often a running evaluation is checked for completion. Runs take minutes, so a
+// slow poll is enough and keeps the backend log quiet.
+const POLL_INTERVAL_MS = 15000;
+
 export default function RunButton({ onRunStart, onRunComplete }: Props) {
   const [isRunning, setIsRunning] = useState(false);
   const [showModal, setShowModal] = useState(false);
@@ -41,7 +45,7 @@ export default function RunButton({ onRunStart, onRunComplete }: Props) {
       } catch {
         // network hiccup — keep polling
       }
-    }, 3000);
+    }, POLL_INTERVAL_MS);
   }, [stopPolling, onRunComplete]);
 
   const handleStartRun = async () => {
