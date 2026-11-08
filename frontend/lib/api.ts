@@ -36,6 +36,15 @@ export interface ModelDetail {
     latency_ms: number | null;
     status: "ok" | "error" | "judge_error";
     error_message: string | null;
+    /** llm_judge tasks only: the three criteria (1-5), reasoning, judge model and raw output. */
+    judge_correctness: number | null;
+    judge_completeness: number | null;
+    judge_clarity: number | null;
+    judge_reasoning: string | null;
+    judge_model: string | null;
+    judge_raw: string | null;
+    /** true when the task was edited after this result was made. */
+    task_changed: boolean;
   }[];
 }
 
@@ -45,6 +54,10 @@ export interface Run {
   started_at: string;
   finished_at: string | null;
   repetitions: number;
+  /** null = all tasks. */
+  tasks_per_category: number | null;
+  /** null = the run used no llm_judge task. */
+  judge_model: string | null;
 }
 
 export interface RunConfig {

@@ -164,7 +164,8 @@ async def get_model_results(model_id: str, scope: db.Scope = "all") -> dict[str,
 async def list_runs() -> list[dict[str, Any]]:
     with db.get_connection() as conn:
         rows = conn.execute(
-            "SELECT id, status, started_at, finished_at, repetitions FROM runs ORDER BY id DESC"
+            "SELECT id, status, started_at, finished_at, repetitions, tasks_per_category, judge_model "
+            "FROM runs ORDER BY id DESC"
         ).fetchall()
     return [dict(r) for r in rows]
 

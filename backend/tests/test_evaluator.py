@@ -10,7 +10,7 @@ import pytest
 
 import evaluator
 from models import ModelResponse
-from scoring import JudgeError
+from scoring import JudgeError, JudgeResult, ScoredAnswer
 
 
 class FakeModel:
@@ -51,9 +51,9 @@ TASK = {"id": "t1", "prompt": "p", "reference_answer": "r", "scoring_method": "e
 
 def test_provider_limit_is_respected(monkeypatch, tracker, rows):
     async def fake_score(**kw):
-        return 5.0
+        return ScoredAnswer(5.0)
 
-    monkeypatch.setattr(evaluator, "score", fake_score)
+    monkeypatch.setattr(evaluator, "score_detailed", fake_score)
     sems_holder = {}
 
     async def go():
@@ -73,9 +73,9 @@ def test_provider_limit_is_respected(monkeypatch, tracker, rows):
 
 def test_providers_run_in_parallel_to_each_other(monkeypatch, tracker, rows):
     async def fake_score(**kw):
-        return 5.0
+        return ScoredAnswer(5.0)
 
-    monkeypatch.setattr(evaluator, "score", fake_score)
+    monkeypatch.setattr(evaluator, "score_detailed", fake_score)
 
     async def go():
         sems = {"groq": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
@@ -90,9 +90,9 @@ def test_providers_run_in_parallel_to_each_other(monkeypatch, tracker, rows):
 
 def test_model_failure_is_stored_as_error_row(monkeypatch, tracker, rows):
     async def fake_score(**kw):
-        return 5.0
+        return ScoredAnswer(5.0)
 
-    monkeypatch.setattr(evaluator, "score", fake_score)
+    monkeypatch.setattr(evaluator, "score_detailed", fake_score)
 
     async def go():
         sems = {"groq": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
@@ -110,7 +110,7 @@ def test_judge_failure_keeps_answer_and_marks_judge_error(monkeypatch, tracker, 
     async def fake_score(**kw):
         raise JudgeError("timeout")
 
-    monkeypatch.setattr(evaluator, "score", fake_score)
+    monkeypatch.setattr(evaluator, "score_detailed", fake_score)
     task = {**TASK, "scoring_method": "llm_judge"}
 
     async def go():
@@ -132,9 +132,9 @@ def test_judge_shares_the_ollama_limit_with_local_models(monkeypatch, tracker, r
     async def fake_score(**kw):
         if tracker["active"].get("ollama"):
             judge_started_while_busy["flag"] = True
-        return 4.0
+        return ScoredAnswer(4.0)
 
-    monkeypatch.setattr(evaluator, "score", fake_score)
+    monkeypatch.setattr(evaluator, "score_detailed", fake_score)
     task = {**TASK, "scoring_method": "llm_judge"}
 
     async def go():
@@ -290,3 +290,62 @@ def test_tasks_removed_from_the_file_are_not_run_or_counted():
     ]
     selected = evaluator._select_run_tasks(file_tasks, db_tasks, None)
     assert [t["id"] for t in selected] == ["a1"]
+
+
+# ---------------------------------------------------------------------------
+# Traceability: judge details and task hash are stored with the result
+# ---------------------------------------------------------------------------
+
+def _run_one(tracker, task):
+    async def go():
+        sems = {"groq": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
+        await evaluator._evaluate_single(FakeModel("g", "groq", tracker), task, 1, 0, sems)
+
+    asyncio.run(go())
+
+
+def test_judge_details_are_stored_with_the_result(monkeypatch, tracker, rows):
+    detail = JudgeResult(4.0, 4.0, 5.0, 3.0, "Mostly right.", "judge-m", '{"raw": 1}')
+
+    async def fake_score(**kw):
+        return ScoredAnswer(4.0, detail)
+
+    monkeypatch.setattr(evaluator, "score_detailed", fake_score)
+    _run_one(tracker, {**TASK, "scoring_method": "llm_judge"})
+    row = rows[0]
+    assert row["correctness_score"] == 4.0
+    assert (row["judge_correctness"], row["judge_completeness"], row["judge_clarity"]) == (4.0, 5.0, 3.0)
+    assert row["judge_reasoning"] == "Mostly right."
+    assert row["judge_model"] == "judge-m"
+    assert row["judge_raw"] == '{"raw": 1}'
+
+
+def test_non_judge_result_has_no_judge_details(monkeypatch, tracker, rows):
+    async def fake_score(**kw):
+        return ScoredAnswer(5.0)
+
+    monkeypatch.setattr(evaluator, "score_detailed", fake_score)
+    _run_one(tracker, TASK)
+    row = rows[0]
+    assert row["judge_correctness"] is None and row["judge_model"] is None and row["judge_raw"] is None
+
+
+def test_judge_error_stores_raw_output_and_judge_model(monkeypatch, tracker, rows):
+    async def fake_score(**kw):
+        raise JudgeError("bad json", raw="not json at all")
+
+    monkeypatch.setattr(evaluator, "score_detailed", fake_score)
+    _run_one(tracker, {**TASK, "scoring_method": "llm_judge"})
+    row = rows[0]
+    assert row["status"] == "judge_error"
+    assert row["judge_raw"] == "not json at all"
+    assert row["judge_model"] == evaluator.JUDGE_MODEL
+
+
+def test_every_result_stores_the_task_hash(monkeypatch, tracker, rows):
+    async def fake_score(**kw):
+        return ScoredAnswer(5.0)
+
+    monkeypatch.setattr(evaluator, "score_detailed", fake_score)
+    _run_one(tracker, TASK)
+    assert rows[0]["task_hash"] == evaluator.task_hash(TASK)

@@ -23,13 +23,14 @@ from database import (
     finish_run,
     get_all_tasks,
     insert_result,
+    task_hash,
     upsert_model,
     upsert_tasks,
     init_db,
 )
 from models import BaseModel, build_default_models
 from retry import attempts_for, with_retry
-from scoring import JudgeError, score, warm_up_judge
+from scoring import JUDGE_MODEL, JudgeError, ScoredAnswer, score_detailed, warm_up_judge
 
 TASKS_PATH = Path(__file__).parent.parent / "data" / "tasks.json"
 REPETITIONS = 3        # number of times each task is run per model
@@ -70,7 +71,11 @@ async def _evaluate_single(
     sems: dict[str, asyncio.Semaphore],
 ) -> None:
     """Run one model on one task (one repetition). Concurrency is limited per provider."""
-    base = dict(run_id=run_id, model_id=model.model_id, task_id=task["id"], run_index=run_index)
+    base = dict(
+        run_id=run_id, model_id=model.model_id, task_id=task["id"], run_index=run_index,
+        task_hash=task_hash(task),
+    )
+    judged = task["scoring_method"] == "llm_judge"
 
     # 1. Model call, under its provider's limit. A failure (after retries) is an
     #    'error' row: no answer, nothing measured.
@@ -95,11 +100,11 @@ async def _evaluate_single(
     #    The judge runs on Ollama and takes an Ollama slot. The model slot above is
     #    already released, so slots are never held while waiting for another one.
     try:
-        if task["scoring_method"] == "llm_judge":
+        if judged:
             async with sems[JUDGE_PROVIDER]:
-                correctness = await _score(task, response.text)
+                scored = await _score(task, response.text)
         else:
-            correctness = await _score(task, response.text)
+            scored = await _score(task, response.text)
     except Exception as exc:
         status = "judge_error" if isinstance(exc, JudgeError) else "error"
         log.error("scoring failed model=%s  task=%s  rep=%d — %s", model.model_id, task["id"], run_index, exc)
@@ -107,16 +112,25 @@ async def _evaluate_single(
             **base, model_answer=response.text, correctness_score=None,
             latency_ms=response.latency_ms,
             status=status, error_message=f"{type(exc).__name__}: {exc}",
+            judge_model=JUDGE_MODEL if judged else None,
+            judge_raw=exc.raw if isinstance(exc, JudgeError) else None,
         )
         return
 
+    detail = scored.judge
     insert_result(
-        **base, model_answer=response.text, correctness_score=correctness,
+        **base, model_answer=response.text, correctness_score=scored.score,
         latency_ms=response.latency_ms,
+        judge_correctness=detail.correctness if detail else None,
+        judge_completeness=detail.completeness if detail else None,
+        judge_clarity=detail.clarity if detail else None,
+        judge_reasoning=detail.reasoning if detail else None,
+        judge_model=detail.model if detail else None,
+        judge_raw=detail.raw if detail else None,
     )
     log.info(
         "%-30s  task=%-15s  rep=%d  score=%.2f  latency=%dms",
-        model.model_id, task["id"], run_index, correctness, response.latency_ms,
+        model.model_id, task["id"], run_index, scored.score, response.latency_ms,
     )
 
 
@@ -141,8 +155,8 @@ async def _warm_up(models: list[BaseModel], include_judge: bool) -> None:
             log.info("warm-up of %s took %.1fs", name, time.perf_counter() - started)
 
 
-async def _score(task: dict[str, Any], model_answer: str) -> float:
-    return await score(
+async def _score(task: dict[str, Any], model_answer: str) -> ScoredAnswer:
+    return await score_detailed(
         method=task["scoring_method"],
         question=task["prompt"],
         reference=task["reference_answer"],
@@ -218,7 +232,8 @@ async def run_evaluation(
     upsert_tasks(raw_tasks)
     tasks = _select_run_tasks(raw_tasks, get_all_tasks(), tasks_per_category)
 
-    run_id = create_run(repetitions)
+    uses_judge = any(t["scoring_method"] == "llm_judge" for t in tasks)
+    run_id = create_run(repetitions, tasks_per_category, JUDGE_MODEL if uses_judge else None)
     log.info("Run #%d started — %d models × %d tasks × %d reps", run_id, len(models), len(tasks), repetitions)
 
     # One semaphore per provider. Unknown providers get 1 slot.
@@ -228,7 +243,6 @@ async def run_evaluation(
 
     try:
         if warm_up:
-            uses_judge = any(t["scoring_method"] == "llm_judge" for t in tasks)
             await _warm_up(models, include_judge=uses_judge)
         # Built after the warm-up: a run cancelled during it must not leave unawaited coroutines.
         # asyncio.gather runs them under the per-provider semaphores.
