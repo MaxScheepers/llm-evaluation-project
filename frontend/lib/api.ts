@@ -79,7 +79,10 @@ export const api = {
     fetch(`${BASE}/results?scope=${scope}`).then((r) => r.json()),
 
   modelDetail: (id: string, scope: Scope): Promise<ModelDetail> =>
-    fetch(`${BASE}/results/${encodeURIComponent(id)}?scope=${scope}`).then((r) => r.json()),
+    fetch(`${BASE}/results/${encodeURIComponent(id)}?scope=${scope}`).then((r) => {
+      if (!r.ok) throw new Error(`model detail request failed: ${r.status}`);
+      return r.json();
+    }),
 
   triggerRun: (config: RunConfig): Promise<Response> =>
     fetch(`${BASE}/run`, {

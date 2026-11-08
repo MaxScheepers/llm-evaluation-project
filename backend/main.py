@@ -152,7 +152,9 @@ async def get_leaderboard(scope: db.Scope = "all") -> list[dict[str, Any]]:
     return db.get_leaderboard(scope)
 
 
-@app.get("/results/{model_id}", response_model=dict[str, Any])
+# ":path" because model ids can contain a slash (e.g. "groq-qwen/qwen3.8-27b"). A
+# percent-encoded slash (%2F) is decoded before routing, so a plain {model_id} would not match.
+@app.get("/results/{model_id:path}", response_model=dict[str, Any])
 async def get_model_results(model_id: str, scope: db.Scope = "all") -> dict[str, Any]:
     detail = db.get_model_detail(model_id, scope)
     if not detail["category_scores"] and not detail["task_results"]:
