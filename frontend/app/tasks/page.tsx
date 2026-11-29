@@ -8,6 +8,7 @@ const SELECT =
 
 const METHOD_LABEL: Record<Task["scoring_method"], string> = {
   exact_match: "exact match",
+  label_match: "label match",
   embedding_similarity: "embedding similarity",
   llm_judge: "LLM judge",
 };

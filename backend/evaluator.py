@@ -28,14 +28,25 @@ from database import (
     upsert_tasks,
     init_db,
 )
-from models import BaseModel, build_default_models
+from models import GENERATION_CONFIG, BaseModel, build_default_models
 from retry import attempts_for, with_retry
-from scoring import JUDGE_MODEL, JUDGE_PROMPT_HASH, JudgeError, ScoredAnswer, score_detailed, warm_up_judge
+from scoring import (
+    JUDGE_MODEL,
+    JUDGE_PROMPT_HASH,
+    SCORING_METHODS,
+    SCORING_VERSION,
+    JudgeError,
+    ScoredAnswer,
+    score_detailed,
+    warm_up_judge,
+)
 
 # One JSON file per dataset; the file name (without .json) is the dataset name.
 DATASETS_DIR = Path(__file__).parent.parent / "data" / "datasets"
 REQUIRED_TASK_KEYS = {"id", "category", "prompt", "reference_answer", "scoring_method"}
-REPETITIONS = 3        # number of times each task is run per model
+# Times each task is run per model. 1: with temperature 0 and a fixed seed, more
+# repetitions mostly repeat the same answer (consistency is a determinism check only).
+REPETITIONS = 1
 TASKS_PER_CATEGORY = 3  # max tasks per category per run (None = all)
 
 # Max simultaneous calls per provider. Groq: 1000 OTPM rate limit. Ollama: one local
@@ -66,6 +77,13 @@ def load_datasets() -> dict[str, list[dict[str, Any]]]:
             missing = REQUIRED_TASK_KEYS - task.keys()
             if missing:
                 raise ValueError(f"Dataset {name!r}: task {task.get('id')!r} lacks {sorted(missing)}")
+            if task["scoring_method"] not in SCORING_METHODS:
+                raise ValueError(
+                    f"Dataset {name!r}: task {task['id']!r} has unknown scoring_method "
+                    f"{task['scoring_method']!r}; expected one of {SCORING_METHODS}"
+                )
+            if task["scoring_method"] == "label_match" and not task["reference_answer"].strip():
+                raise ValueError(f"Dataset {name!r}: label_match task {task['id']!r} has no label")
             if task["id"] in owner:
                 raise ValueError(
                     f"Task id {task['id']!r} is in both dataset {owner[task['id']]!r} and {name!r}; "
@@ -280,6 +298,8 @@ async def run_evaluation(
         judge_model=JUDGE_MODEL if uses_judge else None,
         dataset=dataset,
         judge_prompt_hash=JUDGE_PROMPT_HASH if uses_judge else None,
+        generation_config=GENERATION_CONFIG,
+        scoring_version=SCORING_VERSION,
     )
     log.info(
         "Run #%d started — dataset %s, %d models × %d tasks × %d reps",

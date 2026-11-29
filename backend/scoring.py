@@ -1,10 +1,12 @@
 """
 Scoring methods for evaluating model answers against reference answers.
 
-Three methods:
-  - exact_match:          normalise + substring check → 0 or 5
-  - embedding_similarity: cosine similarity via sentence-transformers → 0–5
-  - llm_judge:            local Ollama LLM rates correctness/completeness/clarity → avg 1–5
+Every method returns a score on the same 0–5 scale, where 0 means "wrong" and 5 "fully right":
+  - exact_match:          normalise + whole-word check → 0 or 5
+  - label_match:          the whole normalised answer must be an allowed label → 0 or 5
+  - embedding_similarity: cosine similarity via sentence-transformers, rescaled → 0–5
+  - llm_judge:            local Ollama LLM rates correctness/completeness/clarity (1–5 each);
+                          weighted, gated on correctness and rescaled → 0–5
 """
 
 import json
@@ -17,15 +19,25 @@ import threading
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import numpy as np
-from sentence_transformers import SentenceTransformer
 
 from retry import attempts_for, with_retry
 
+if TYPE_CHECKING:
+    from sentence_transformers import SentenceTransformer
+
 log = logging.getLogger("scoring")
+
+# Version of the scoring formulas. A run stores it, so scores made with an older formula
+# stay recognisable. Bump it whenever a formula below changes.
+# v1: judge = plain average of 1–5 criteria, embedding = raw cosine × 5.
+# v2: common 0–5 floor, weighted + gated judge, embedding rescaled from EMBED_FLOOR.
+SCORING_VERSION = 2
+
+SCORING_METHODS = ("exact_match", "label_match", "embedding_similarity", "llm_judge")
 
 
 class JudgeError(Exception):
@@ -38,7 +50,7 @@ class JudgeError(Exception):
 
 @dataclass
 class JudgeResult:
-    """One judge verdict: the three criteria, their average, and the judge's reasoning."""
+    """One judge verdict: the three criteria (1–5), the combined 0–5 score, and the reasoning."""
     score: float
     correctness: float
     completeness: float
@@ -84,6 +96,20 @@ def exact_match(reference: str, model_answer: str) -> float:
     return 0.0
 
 
+def label_match(reference: str, model_answer: str) -> float:
+    """
+    Return 5.0 only if the whole normalised answer is one of the allowed labels ("|"-separated).
+    For classification: unlike exact_match, an answer that names several labels
+    ("not payments but fraud") does not count as a hit.
+    """
+    def norm(text: str) -> str:
+        # "account_access", "Account access" and "account-access." are the same label
+        return _normalise(text.replace("_", " ").replace("-", " "))
+
+    allowed = {r for r in (norm(a) for a in reference.split("|")) if r}
+    return 5.0 if norm(model_answer) in allowed else 0.0
+
+
 # ---------------------------------------------------------------------------
 # Embedding similarity
 # ---------------------------------------------------------------------------
@@ -94,7 +120,11 @@ _embed_lock = threading.Lock()
 
 
 @lru_cache(maxsize=1)
-def _get_embedder() -> SentenceTransformer:
+def _get_embedder() -> "SentenceTransformer":
+    # Imported here, not at module level: it pulls in torch, which takes seconds to load.
+    # Importing scoring (e.g. for SCORING_VERSION) stays cheap that way.
+    from sentence_transformers import SentenceTransformer
+
     return SentenceTransformer("all-MiniLM-L6-v2")
 
 
@@ -105,15 +135,20 @@ def _cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.dot(a, b) / denom)
 
 
+# Cosine similarity that counts as "no match". MiniLM gives unrelated English sentences
+# a cosine of roughly 0.0–0.3, so a raw cosine × 5 would hand an off-topic answer up to
+# 1.5 points. Similarities from the floor to 1 are spread over 0–5 instead.
+EMBED_FLOOR = 0.3
+
+
 def embedding_similarity(reference: str, model_answer: str) -> float:
-    """Cosine similarity between sentence embeddings, scaled to 0–5."""
+    """Cosine similarity between sentence embeddings, rescaled from [EMBED_FLOOR, 1] to 0–5."""
     with _embed_lock:
         embedder = _get_embedder()
         vecs = embedder.encode([reference, model_answer])
     sim = _cosine_similarity(vecs[0], vecs[1])
-    # sim is in [-1, 1]; clamp to [0, 1] then scale
-    sim_clamped = max(0.0, sim)
-    return round(sim_clamped * 5.0, 3)
+    scaled = (sim - EMBED_FLOOR) / (1.0 - EMBED_FLOOR)
+    return round(min(1.0, max(0.0, scaled)) * 5.0, 3)
 
 
 # ---------------------------------------------------------------------------
@@ -168,10 +203,48 @@ async def warm_up_judge() -> None:
         resp.raise_for_status()
 
 
+# Correctness dominates: a clear, complete answer with wrong facts must not score well.
+JUDGE_WEIGHTS = {"correctness": 0.6, "completeness": 0.25, "clarity": 0.15}
+# At or below this correctness the answer is wrong or broke a rule (the prompt caps
+# correctness at 2 for rule violations). The other criteria can then not lift the score.
+JUDGE_CORRECTNESS_GATE = 2.0
+
+
+def _criterion(data: dict[str, Any], key: str) -> float:
+    """One criterion from the judge's JSON, clamped to 1–5. Missing or non-numeric is an error:
+    a made-up default would put an invented score into the statistics."""
+    value = data.get(key)
+    try:
+        if isinstance(value, bool):
+            raise TypeError("bool")
+        number = float(value)  # also accepts numeric strings like "4"
+    except (TypeError, ValueError):
+        raise ValueError(f"judge output has no numeric {key!r}: {value!r}") from None
+    if number != number:  # NaN
+        raise ValueError(f"judge output has no numeric {key!r}: {value!r}")
+    return min(5.0, max(1.0, number))
+
+
+def judge_score(correctness: float, completeness: float, clarity: float) -> float:
+    """
+    Combine the three 1–5 criteria into one 0–5 score.
+    Weighted mean (JUDGE_WEIGHTS), capped at correctness when correctness is at or below
+    the gate, then rescaled from 1–5 to 0–5 so that "completely wrong" is 0 as in exact_match.
+    """
+    weighted = (
+        JUDGE_WEIGHTS["correctness"] * correctness
+        + JUDGE_WEIGHTS["completeness"] * completeness
+        + JUDGE_WEIGHTS["clarity"] * clarity
+    )
+    if correctness <= JUDGE_CORRECTNESS_GATE:
+        weighted = min(weighted, correctness)
+    return round((weighted - 1.0) / 4.0 * 5.0, 3)
+
+
 async def judge(question: str, reference: str, model_answer: str) -> JudgeResult:
     """
     Use a local Ollama LLM to score the answer on correctness, completeness and clarity
-    (1–5 each). The score is their average.
+    (1–5 each). The score combines them on the 0–5 scale (see judge_score).
     Raises JudgeError if the call fails or the output is not valid JSON; the error keeps
     the raw judge output when there is one. There is deliberately no fallback to another
     scoring method.
@@ -191,14 +264,10 @@ async def judge(question: str, reference: str, model_answer: str) -> JudgeResult
         cleaned = re.sub(r"\s*```$", "", cleaned)
 
         data: dict[str, Any] = json.loads(cleaned)
-        # Clamp each criterion to the 1–5 scale. The LLM may return out-of-range values.
-        correctness, completeness, clarity = (
-            min(5.0, max(1.0, float(data.get(key, 3))))
-            for key in ("correctness", "completeness", "clarity")
-        )
+        correctness, completeness, clarity = (_criterion(data, key) for key in JUDGE_WEIGHTS)
         reasoning = data.get("reasoning")
         return JudgeResult(
-            score=round((correctness + completeness + clarity) / 3, 3),
+            score=judge_score(correctness, completeness, clarity),
             correctness=correctness,
             completeness=completeness,
             clarity=clarity,
@@ -211,7 +280,7 @@ async def judge(question: str, reference: str, model_answer: str) -> JudgeResult
 
 
 async def llm_judge(question: str, reference: str, model_answer: str) -> float:
-    """The judge's average score alone (1–5). See judge() for the details."""
+    """The judge's score alone (0–5). See judge() for the details."""
     return (await judge(question, reference, model_answer)).score
 
 
@@ -231,6 +300,8 @@ async def score_detailed(
     """
     if method == "exact_match":
         return ScoredAnswer(exact_match(reference, model_answer))
+    elif method == "label_match":
+        return ScoredAnswer(label_match(reference, model_answer))
     elif method == "embedding_similarity":
         # CPU-bound and synchronous: run it off the event loop so other calls keep going.
         return ScoredAnswer(await asyncio.to_thread(embedding_similarity, reference, model_answer))

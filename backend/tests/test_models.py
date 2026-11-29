@@ -4,6 +4,9 @@ Tests for build_default_models() in models.py.
 Only checks which models get registered. No API calls are made.
 """
 
+import asyncio
+import types
+
 import models
 
 
@@ -58,3 +61,56 @@ def test_groq_sdk_retries_are_disabled(monkeypatch):
 
 def test_ollama_timeout_is_300_seconds():
     assert models.OLLAMA_TIMEOUT_S == 300.0
+
+
+# ---------------------------------------------------------------------------
+# Generation settings: the same for every tested model
+# ---------------------------------------------------------------------------
+
+class _FakeResponse:
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return {"response": " hi "}
+
+
+def test_ollama_sends_the_shared_generation_config(monkeypatch):
+    sent = {}
+
+    class FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, url, json):
+            sent.update(json)
+            return _FakeResponse()
+
+    monkeypatch.setattr(models.httpx, "AsyncClient", FakeClient)
+    response = asyncio.run(models.OllamaModel("llama3.1:8b").generate("p"))
+    assert response.text == "hi"
+    assert sent["options"] == models.GENERATION_CONFIG
+
+
+def test_groq_sends_the_shared_generation_config(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    model = models.GroqModel("qwen/qwen3.8-27b")
+    sent = {}
+
+    async def create(**kwargs):
+        sent.update(kwargs)
+        message = types.SimpleNamespace(content=" hi ")
+        return types.SimpleNamespace(choices=[types.SimpleNamespace(message=message)])
+
+    model._client = types.SimpleNamespace(
+        chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=create))
+    )
+    assert asyncio.run(model.generate("p")).text == "hi"
+    assert sent["temperature"] == models.GENERATION_CONFIG["temperature"]
+    assert sent["seed"] == models.GENERATION_CONFIG["seed"]

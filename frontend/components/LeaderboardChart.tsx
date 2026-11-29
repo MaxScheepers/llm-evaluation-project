@@ -16,10 +16,13 @@ interface Props {
 }
 
 export default function LeaderboardChart({ data }: Props) {
-  const chartData = data.map((m) => ({
-    name: m.name,
-    score: Number(m.overall_score.toFixed(2)),
-  }));
+  // Only ranked models: the chart reads as a ranking, the table lists the rest greyed out.
+  const chartData = data
+    .filter((m) => m.ranked && m.overall_score !== null)
+    .map((m) => ({
+      name: m.name,
+      score: Number((m.overall_score ?? 0).toFixed(2)),
+    }));
 
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">

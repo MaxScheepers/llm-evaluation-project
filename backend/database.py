@@ -9,12 +9,17 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Literal
 
+from scoring import SCORING_VERSION
+
 # In the container __file__ is /app/database.py, so this resolves to /app/results/eval.db,
 # which matches the compose volume ./results:/app/results.
 DB_PATH = Path(__file__).parent / "results" / "eval.db"
 
 # Consistency (std across repetitions) is only meaningful with enough repetitions.
 MIN_REPS_FOR_CONSISTENCY = 3
+
+# Share of a model's results that must be valid (status 'ok') for it to be ranked.
+MIN_VALID_SHARE = 0.9
 
 # Dataset that tasks and runs belong to when none is given (and for rows from before datasets existed).
 DEFAULT_DATASET = "basic"
@@ -49,7 +54,7 @@ def init_db() -> None:
                 category         TEXT NOT NULL,  -- 'factual' | 'reasoning' | 'code' | 'summarization'
                 prompt           TEXT NOT NULL,
                 reference_answer TEXT NOT NULL,
-                scoring_method   TEXT NOT NULL,  -- 'exact_match' | 'embedding_similarity' | 'llm_judge'
+                scoring_method   TEXT NOT NULL,  -- see scoring.SCORING_METHODS
                 dataset          TEXT NOT NULL DEFAULT 'basic'
             );
 
@@ -62,7 +67,9 @@ def init_db() -> None:
                 tasks_per_category INTEGER,  -- NULL = all tasks
                 judge_model TEXT,            -- NULL = the run used no llm_judge task
                 judge_prompt_hash TEXT,      -- fingerprint of the judge prompt used
-                dataset     TEXT NOT NULL DEFAULT 'basic'
+                dataset     TEXT NOT NULL DEFAULT 'basic',
+                generation_config TEXT,      -- JSON sampling settings of the tested models; NULL = not recorded
+                scoring_version   INTEGER    -- scoring.SCORING_VERSION; NULL = before versioning (v1)
             );
 
             CREATE TABLE IF NOT EXISTS results (
@@ -138,6 +145,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE runs ADD COLUMN judge_model TEXT")
     if "judge_prompt_hash" not in run_cols:
         conn.execute("ALTER TABLE runs ADD COLUMN judge_prompt_hash TEXT")
+    if "generation_config" not in run_cols:
+        conn.execute("ALTER TABLE runs ADD COLUMN generation_config TEXT")
+    if "scoring_version" not in run_cols:
+        conn.execute("ALTER TABLE runs ADD COLUMN scoring_version INTEGER")
     if "dataset" not in run_cols:
         conn.execute(f"ALTER TABLE runs ADD COLUMN dataset TEXT NOT NULL DEFAULT '{DEFAULT_DATASET}'")
     task_cols = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}
@@ -205,12 +216,19 @@ def create_run(
     judge_model: str | None = None,
     dataset: str = DEFAULT_DATASET,
     judge_prompt_hash: str | None = None,
+    generation_config: dict[str, Any] | None = None,
+    scoring_version: int = SCORING_VERSION,
 ) -> int:
+    """A new run. Its scores come from the current code, so it gets the current scoring version."""
     with get_connection() as conn:
         cur = conn.execute(
-            "INSERT INTO runs (repetitions, tasks_per_category, judge_model, dataset, judge_prompt_hash) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (repetitions, tasks_per_category, judge_model, dataset, judge_prompt_hash),
+            "INSERT INTO runs (repetitions, tasks_per_category, judge_model, dataset, judge_prompt_hash, "
+            "generation_config, scoring_version) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                repetitions, tasks_per_category, judge_model, dataset, judge_prompt_hash,
+                json.dumps(generation_config) if generation_config is not None else None,
+                scoring_version,
+            ),
         )
         return cur.lastrowid
 
@@ -281,27 +299,37 @@ def insert_result(
         )
 
 
+# A run whose scores may be aggregated: finished, and scored with the current formulas.
+# Runs from before versioning have scoring_version NULL, which means version 1.
+# Uses the named parameter :scoring_version.
+_COMPARABLE_RUN = "status = 'completed' AND COALESCE(scoring_version, 1) = :scoring_version"
+
+
 def _scope_filter(scope: Scope, dataset: str | None = None) -> tuple[str, dict[str, Any]]:
     """
     SQL fragment (results alias r) and named parameters that restrict results to a dataset
     and a scope. The fragment is never built from user text; values go in as parameters.
 
-    Scope "last" is the latest completed run of the dataset, or, without a dataset, the
-    latest completed run of every dataset.
+    Scope "all" is every completed run. Scope "last" is the latest completed run of the
+    dataset, or, without a dataset, the latest completed run of every dataset. Both count
+    only runs scored with the current formulas (SCORING_VERSION): scores of different
+    versions are on different scales. A run id selects that run whatever its status and
+    version, so an old or failed run can still be inspected.
     """
     sql = ""
-    params: dict[str, Any] = {}
+    params: dict[str, Any] = {"scoring_version": SCORING_VERSION}
     if dataset is not None:
         sql += " AND r.run_id IN (SELECT id FROM runs WHERE dataset = :dataset)"
         params["dataset"] = dataset
 
     if scope == "all":
-        pass
+        # Only finished runs: a failed or still running run would mix half a run into the stats.
+        sql += f" AND r.run_id IN (SELECT id FROM runs WHERE {_COMPARABLE_RUN})"
     elif scope == "last":
         if dataset is not None:
-            sql += " AND r.run_id = (SELECT MAX(id) FROM runs WHERE status = 'completed' AND dataset = :dataset)"
+            sql += f" AND r.run_id = (SELECT MAX(id) FROM runs WHERE {_COMPARABLE_RUN} AND dataset = :dataset)"
         else:
-            sql += " AND r.run_id IN (SELECT MAX(id) FROM runs WHERE status = 'completed' GROUP BY dataset)"
+            sql += f" AND r.run_id IN (SELECT MAX(id) FROM runs WHERE {_COMPARABLE_RUN} GROUP BY dataset)"
     elif isinstance(scope, int) and not isinstance(scope, bool):
         sql += " AND r.run_id = :scope_run"
         params["scope_run"] = scope
@@ -310,16 +338,17 @@ def _scope_filter(scope: Scope, dataset: str | None = None) -> tuple[str, dict[s
     return sql, params
 
 
-def _overall_score(row: dict[str, Any], use_consistency: bool) -> float:
+def _overall_score(row: dict[str, Any]) -> float | None:
     """
-    Correctness 75%, consistency 25% (5 minus the std, floored at 0).
-    Without consistency the overall score is the correctness alone (100%).
-    Latency is reported but deliberately not part of the score: local and cloud
-    latencies are not comparable (hardware, model load times).
+    The overall score is the correctness (None for a model without any valid result).
+
+    Consistency is reported but not scored: every model runs with temperature 0 and a
+    fixed seed (models.GENERATION_CONFIG), so its std is close to 0 for all of them and
+    would only add a constant. It shows how deterministic a model is, nothing more.
+    Latency is reported but not scored either: local and cloud latencies are not
+    comparable (hardware, model load times).
     """
-    if use_consistency:
-        return round(0.75 * row["correctness"] + 0.25 * (5.0 - min(row["consistency_std"], 5.0)), 3)
-    return round(row["correctness"], 3)
+    return round(row["correctness"], 3) if row["correctness"] is not None else None
 
 
 def get_leaderboard(scope: Scope = "all", dataset: str | None = None) -> list[dict[str, Any]]:
@@ -332,8 +361,7 @@ def get_leaderboard(scope: Scope = "all", dataset: str | None = None) -> list[di
     Correctness and latency use every ok row. Consistency is the std across
     repetitions within one run, and only for runs with >= MIN_REPS_FOR_CONSISTENCY
     repetitions and tasks with >= 2 valid repetitions; otherwise it is None.
-    Weights are the same for the whole table: if any model lacks a consistency
-    value, consistency is left out of every overall score. Latency is not scored.
+    The overall score is the correctness (see _overall_score).
     """
     scope_sql, params = _scope_filter(scope, dataset)
     query = f"""
@@ -377,31 +405,49 @@ def get_leaderboard(scope: Scope = "all", dataset: str | None = None) -> list[di
         ),
         counts AS (
             SELECT r.model_id,
-                   SUM(r.status = 'ok') AS n_valid,
-                   COUNT(*)             AS n_total
+                   SUM(r.status = 'ok')          AS n_valid,
+                   SUM(r.status = 'judge_error') AS n_judge_error,
+                   COUNT(*)                      AS n_total
             FROM results r
             WHERE 1 = 1 {scope_sql}
             GROUP BY r.model_id
         )
+        -- Driven by counts, not per_model: a model without a single valid result is
+        -- still listed (unranked, no scores) instead of silently disappearing.
         SELECT m.id AS model_id, m.name, m.type,
                pm.correctness, pm.latency_ms,
                c.consistency_std,
                COALESCE(c.n_consistency_tasks, 0) AS n_consistency_tasks,
-               cnt.n_valid, cnt.n_total
-        FROM per_model pm
-        JOIN models m     ON m.id = pm.model_id
-        JOIN counts cnt   ON cnt.model_id = pm.model_id
-        LEFT JOIN consistency c ON c.model_id = pm.model_id
+               cnt.n_valid, cnt.n_judge_error, cnt.n_total
+        FROM counts cnt
+        JOIN models m          ON m.id = cnt.model_id
+        LEFT JOIN per_model pm ON pm.model_id = cnt.model_id
+        LEFT JOIN consistency c ON c.model_id = cnt.model_id
     """
     with get_connection() as conn:
         rows = [dict(r) for r in conn.execute(query, {**params, "min_reps": MIN_REPS_FOR_CONSISTENCY})]
 
-    use_consistency = bool(rows) and all(r["consistency_std"] is not None for r in rows)
     for r in rows:
-        r["consistency_in_score"] = use_consistency
-        r["overall_score"] = _overall_score(r, use_consistency)
-    rows.sort(key=lambda r: r["overall_score"], reverse=True)
-    return rows
+        r["overall_score"] = _overall_score(r)
+        r["ranked"] = _has_enough_valid(r)
+    return _sort_ranked(rows)
+
+
+def _has_enough_valid(row: dict[str, Any]) -> bool:
+    """
+    A model whose answers failed too often is listed but not ranked. Its average covers
+    only the tasks that worked, which may be the easy ones (survivorship bias).
+    Judge errors do not count against the model: the judge failed, not the model.
+    """
+    if row["correctness"] is None:
+        return False
+    judged = row["n_total"] - row["n_judge_error"]
+    return judged > 0 and row["n_valid"] / judged >= MIN_VALID_SHARE
+
+
+def _sort_ranked(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Ranked models first, each group by overall score (models without a score last)."""
+    return sorted(rows, key=lambda r: (not r["ranked"], r["overall_score"] is None, -(r["overall_score"] or 0.0)))
 
 
 def get_model_detail(model_id: str, scope: Scope = "all", dataset: str | None = None) -> dict[str, Any]:
@@ -471,7 +517,9 @@ def get_allrounder(scope: Scope = "all") -> list[dict[str, Any]]:
     A dataset with many tasks does not outweigh one with few.
 
     scope is "all" or "last" (a single run belongs to one dataset, so it has no allrounder).
-    Consistency is averaged only if every dataset has it for the model; otherwise None.
+    The overall score is the averaged correctness, as in the leaderboard. Consistency is
+    averaged only if the model has it in every dataset. A model is ranked only if it has
+    results in every dataset and enough valid results in each.
     """
     if scope not in ("all", "last"):
         raise ValueError(f"Allrounder needs scope 'all' or 'last', got {scope!r}")
@@ -482,30 +530,35 @@ def get_allrounder(scope: Scope = "all") -> list[dict[str, Any]]:
         for row in rows:
             by_model.setdefault(row["model_id"], []).append(row)
 
-    def mean(values: list[float]) -> float:
-        return sum(values) / len(values)
+    def mean(values: list[float | None]) -> float | None:
+        """Mean of the values that exist; None if there are none."""
+        present = [v for v in values if v is not None]
+        return sum(present) / len(present) if present else None
+
+    def complete(rs: list[dict[str, Any]]) -> bool:
+        return len(rs) == len(boards) and all(r["consistency_std"] is not None for r in rs)
 
     result = []
     for model_id, rs in by_model.items():
         stds = [r["consistency_std"] for r in rs]
-        has_consistency = len(rs) == len(boards) and all(v is not None for v in stds)
-        result.append({
+        row = {
             "model_id": model_id,
             "name": rs[0]["name"],
             "type": rs[0]["type"],
             "correctness": mean([r["correctness"] for r in rs]),
             "latency_ms": mean([r["latency_ms"] for r in rs]),
-            "consistency_std": mean(stds) if has_consistency else None,
+            "consistency_std": mean(stds) if complete(rs) else None,
             "n_consistency_tasks": sum(r["n_consistency_tasks"] for r in rs),
-            "consistency_in_score": all(r["consistency_in_score"] for r in rs),
             "n_valid": sum(r["n_valid"] for r in rs),
+            "n_judge_error": sum(r["n_judge_error"] for r in rs),
             "n_total": sum(r["n_total"] for r in rs),
-            "overall_score": round(mean([r["overall_score"] for r in rs]), 3),
             "n_datasets": len(rs),
             "n_datasets_total": len(boards),
-        })
-    result.sort(key=lambda r: r["overall_score"], reverse=True)
-    return result
+            "ranked": len(rs) == len(boards) and all(r["ranked"] for r in rs),
+        }
+        row["overall_score"] = _overall_score(row)
+        result.append(row)
+    return _sort_ranked(result)
 
 
 # ---------------------------------------------------------------------------
@@ -513,20 +566,38 @@ def get_allrounder(scope: Scope = "all") -> list[dict[str, Any]]:
 # ---------------------------------------------------------------------------
 
 def get_task_stats() -> dict[str, dict[str, Any]]:
-    """Per task over all runs: how many results are valid and their average score."""
+    """Per task over all comparable runs (as scope "all"): valid results and their average score."""
     with get_connection() as conn:
         rows = conn.execute(
-            """SELECT task_id, COUNT(*) AS n_valid, AVG(correctness_score) AS avg_score
-               FROM results WHERE status = 'ok' AND correctness_score IS NOT NULL
-               GROUP BY task_id"""
+            f"""SELECT task_id, COUNT(*) AS n_valid, AVG(correctness_score) AS avg_score
+                FROM results
+                WHERE status = 'ok' AND correctness_score IS NOT NULL
+                  AND run_id IN (SELECT id FROM runs WHERE {_COMPARABLE_RUN})
+                GROUP BY task_id""",
+            {"scoring_version": SCORING_VERSION},
         ).fetchall()
     return {r["task_id"]: {"n_valid": r["n_valid"], "avg_score": r["avg_score"]} for r in rows}
+
+
+def _run_dict(row: sqlite3.Row) -> dict[str, Any]:
+    """A run row as a dict, with generation_config decoded from JSON."""
+    run = dict(row)
+    config = run.get("generation_config")
+    run["generation_config"] = json.loads(config) if config else None
+    return run
 
 
 def get_run(run_id: int) -> dict[str, Any] | None:
     with get_connection() as conn:
         row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
-    return dict(row) if row else None
+    return _run_dict(row) if row else None
+
+
+def list_runs() -> list[dict[str, Any]]:
+    """Every run, newest first."""
+    with get_connection() as conn:
+        rows = conn.execute("SELECT * FROM runs ORDER BY id DESC").fetchall()
+    return [_run_dict(r) for r in rows]
 
 
 def get_run_results(run_id: int) -> list[dict[str, Any]]:

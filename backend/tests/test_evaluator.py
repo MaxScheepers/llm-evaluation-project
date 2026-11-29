@@ -393,6 +393,20 @@ def test_task_with_missing_key_is_rejected(datasets_dir):
         evaluator.load_datasets()
 
 
+def test_task_with_unknown_scoring_method_is_rejected(datasets_dir):
+    # A typo in a dataset must fail at load time, not halfway through a run.
+    _write_dataset(datasets_dir, "alpha", [{**_task("a1"), "scoring_method": "exakt_match"}])
+    with pytest.raises(ValueError, match="scoring_method"):
+        evaluator.load_datasets()
+
+
+def test_label_match_task_without_label_is_rejected(datasets_dir):
+    # An empty label could never be matched: the task would always score 0.
+    _write_dataset(datasets_dir, "alpha", [{**_task("a1"), "scoring_method": "label_match", "reference_answer": " "}])
+    with pytest.raises(ValueError, match="no label"):
+        evaluator.load_datasets()
+
+
 def test_unknown_dataset_raises(datasets_dir):
     _write_dataset(datasets_dir, "alpha", [_task("a1")])
     with pytest.raises(evaluator.UnknownDatasetError):
@@ -407,9 +421,9 @@ def test_shipped_datasets_are_valid():
 
 
 def test_bank_classification_references_are_listed_queues():
-    """An exact_match intent task must name a queue that its own prompt offers."""
+    """A label_match intent task must name a queue that its own prompt offers."""
     tasks = [t for t in evaluator.load_datasets()["bank_support"] if t["category"] == "intent_classification"]
     assert tasks
     for task in tasks:
-        assert task["scoring_method"] == "exact_match"
+        assert task["scoring_method"] == "label_match"
         assert task["reference_answer"] in task["prompt"]

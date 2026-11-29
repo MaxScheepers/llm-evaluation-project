@@ -27,17 +27,22 @@ export interface ModelRow {
   model_id: string;
   name: string;
   type: "local" | "cloud";
-  correctness: number;
-  latency_ms: number;
-  /** null when no run with >= 3 repetitions has a task with >= 2 valid repetitions. */
+  /** null when the model has no valid result at all (it is then listed unranked). */
+  correctness: number | null;
+  latency_ms: number | null;
+  /** Std across repetitions: a determinism check, not part of overall_score.
+   *  null when no run with >= 3 repetitions has a task with >= 2 valid repetitions. */
   consistency_std: number | null;
   n_consistency_tasks: number;
-  /** false when consistency was left out of overall_score (weights scaled to 100%). */
-  consistency_in_score: boolean;
   /** Valid (status "ok") and total result rows. Only valid rows enter the statistics. */
   n_valid: number;
+  /** Results the judge could not score. They do not count against the model's rank. */
+  n_judge_error: number;
   n_total: number;
-  overall_score: number;
+  overall_score: number | null;
+  /** false when too many results failed (or, in the allrounder, a dataset is missing):
+   *  the model is listed after the ranked ones and gets no rank number. */
+  ranked: boolean;
   /** Allrounder only: how many datasets the average covers. */
   n_datasets?: number;
   n_datasets_total?: number;
@@ -89,6 +94,10 @@ export interface Run {
   /** Fingerprint of the judge prompt used; null when the run used no judge. */
   judge_prompt_hash: string | null;
   dataset: string;
+  /** Sampling settings of the tested models; null for runs that did not record them. */
+  generation_config: Record<string, number> | null;
+  /** Version of the scoring formulas; null = before versioning (v1). */
+  scoring_version: number | null;
 }
 
 /** One result of a run, with its model and task. */
@@ -129,7 +138,7 @@ export interface Task {
   category: string;
   prompt: string;
   reference_answer: string;
-  scoring_method: "exact_match" | "embedding_similarity" | "llm_judge";
+  scoring_method: "exact_match" | "label_match" | "embedding_similarity" | "llm_judge";
   /** Valid results over all runs and the average score; null without results. */
   n_valid: number;
   avg_score: number | null;

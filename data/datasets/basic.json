@@ -177,7 +177,7 @@
   {
     "id": "code_006",
     "category": "code",
-    "prompt": "Write a Python function that takes a positive integer n and returns the nth Fibonacci number (0-indexed: fib(0)=0, fib(1)=1).",
+    "prompt": "Write a Python function that takes a non-negative integer n and returns the nth Fibonacci number (0-indexed: fib(0)=0, fib(1)=1).",
     "reference_answer": "def fib(n):\n    a, b = 0, 1\n    for _ in range(n):\n        a, b = b, a + b\n    return a",
     "scoring_method": "llm_judge"
   },

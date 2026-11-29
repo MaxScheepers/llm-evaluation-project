@@ -229,12 +229,7 @@ async def get_model_results(
 
 @app.get("/runs", response_model=list[dict[str, Any]])
 async def list_runs() -> list[dict[str, Any]]:
-    with db.get_connection() as conn:
-        rows = conn.execute(
-            "SELECT id, status, started_at, finished_at, repetitions, tasks_per_category, "
-            "judge_model, judge_prompt_hash, dataset FROM runs ORDER BY id DESC"
-        ).fetchall()
-    return [dict(r) for r in rows]
+    return db.list_runs()
 
 
 @app.get("/runs/{run_id}", response_model=dict[str, Any])

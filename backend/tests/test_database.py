@@ -17,7 +17,10 @@ def tmp_db(tmp_path, monkeypatch):
     db.upsert_model("m1", "m1", "groq", "cloud")
     db.upsert_tasks([{"id": "t1", "category": "factual", "prompt": "p",
                       "reference_answer": "r", "scoring_method": "llm_judge"}])
-    return db.create_run()
+    # Completed, so that scope "all" (completed runs only) includes it.
+    run_id = db.create_run()
+    db.finish_run(run_id, "completed")
+    return run_id
 
 
 def _add(run_id, idx, score, latency, status="ok", model_id="m1"):
@@ -70,9 +73,10 @@ def test_leaderboard_ignores_non_ok_rows(tmp_db):
     assert row["n_total"] == 4
 
 
-def test_leaderboard_omits_model_without_ok_rows(tmp_db):
+def test_leaderboard_lists_model_without_ok_rows_without_scores(tmp_db):
     _add(tmp_db, 0, None, None, status="error")
-    assert db.get_leaderboard() == []
+    [row] = db.get_leaderboard()
+    assert row["correctness"] is None and row["ranked"] is False
 
 
 def test_model_detail_scores_only_ok_but_lists_all(tmp_db):
@@ -149,7 +153,6 @@ def test_consistency_is_none_below_three_reps(tmp_db):
     row = db.get_leaderboard("last")[0]
     assert row["consistency_std"] is None
     assert row["n_consistency_tasks"] == 0
-    assert row["consistency_in_score"] is False
 
 
 def test_overall_equals_correctness_without_consistency(tmp_db):
@@ -175,9 +178,8 @@ def test_consistency_computed_with_three_reps(tmp_db):
     row = db.get_leaderboard("last")[0]
     assert row["consistency_std"] == pytest.approx(0.8165, abs=1e-3)
     assert row["n_consistency_tasks"] == 1
-    assert row["consistency_in_score"] is True
-    # 0.75*4 + 0.25*(5 - 0.8165)
-    assert row["overall_score"] == pytest.approx(4.046, abs=1e-3)
+    # Consistency is reported, not scored: overall = correctness
+    assert row["overall_score"] == pytest.approx(4.0, abs=1e-3)
 
 
 def test_task_with_single_valid_rep_is_skipped_for_consistency(tmp_db):
@@ -198,7 +200,7 @@ def test_all_scope_ignores_runs_with_fewer_than_three_reps_for_consistency(tmp_d
     assert row["n_consistency_tasks"] == 1
 
 
-def test_consistency_dropped_for_all_models_if_one_lacks_it(tmp_db):
+def test_consistency_is_reported_per_model_and_never_scored(tmp_db):
     db.upsert_model("m2", "m2", "groq", "cloud")
     long = _run(3)
     _add_scores(long, [3.0, 5.0, 4.0], model_id="m1")
@@ -210,8 +212,7 @@ def test_consistency_dropped_for_all_models_if_one_lacks_it(tmp_db):
     by_id = {r["model_id"]: r for r in rows}
     assert by_id["m1"]["consistency_std"] is not None
     assert by_id["m2"]["consistency_std"] is None
-    assert all(r["consistency_in_score"] is False for r in rows)
-    # m1 is scored without consistency too: overall = correctness
+    assert all("consistency_in_score" not in r for r in rows)
     assert by_id["m1"]["overall_score"] == pytest.approx(4.0, abs=1e-3)
 
 
@@ -450,3 +451,176 @@ def test_create_run_stores_the_judge_prompt_hash(tmp_db):
     run_id = db.create_run(judge_model="jm", judge_prompt_hash="abc123")
     assert db.get_run(run_id)["judge_prompt_hash"] == "abc123"
     assert db.get_run(db.create_run())["judge_prompt_hash"] is None
+
+
+# ---------------------------------------------------------------------------
+# Scope "all": completed runs only
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("status", ["failed", "running"])
+def test_scope_all_ignores_unfinished_runs(tmp_db, status):
+    _add(tmp_db, 0, 4.0, 100.0)
+    half = db.create_run()
+    if status != "running":
+        db.finish_run(half, status)
+    _add(half, 0, 0.0, 100.0)
+    assert db.get_leaderboard("all")[0]["correctness"] == 4.0
+
+
+def test_a_failed_run_can_still_be_inspected_by_id(tmp_db):
+    failed = db.create_run()
+    db.finish_run(failed, "failed")
+    _add(failed, 0, 2.0, 100.0)
+    assert db.get_leaderboard(failed)[0]["correctness"] == 2.0
+
+
+# ---------------------------------------------------------------------------
+# Ranked flag: too many failed results keep a model out of the ranking
+# ---------------------------------------------------------------------------
+
+def test_model_with_enough_valid_results_is_ranked(tmp_db):
+    for i in range(9):
+        _add(tmp_db, i, 3.0, 100.0)
+    _add(tmp_db, 9, None, None, status="error")  # 9 of 10 valid = MIN_VALID_SHARE
+    assert db.get_leaderboard()[0]["ranked"] is True
+
+
+def test_model_without_any_valid_result_is_listed_unranked(tmp_db):
+    db.upsert_model("m2", "m2", "groq", "cloud")
+    _add(tmp_db, 0, 3.0, 100.0)
+    _add(tmp_db, 0, None, None, status="error", model_id="m2")
+    rows = db.get_leaderboard()
+    assert [r["model_id"] for r in rows] == ["m1", "m2"]
+    broken = rows[1]
+    assert broken["ranked"] is False
+    assert broken["correctness"] is None and broken["overall_score"] is None
+    assert (broken["n_valid"], broken["n_total"]) == (0, 1)
+
+
+def test_judge_errors_do_not_cost_the_model_its_rank(tmp_db):
+    # The judge failed on half the answers; the model itself answered every task.
+    _add(tmp_db, 0, 4.0, 100.0)
+    _add(tmp_db, 1, None, 100.0, status="judge_error")
+    row = db.get_leaderboard()[0]
+    assert row["ranked"] is True
+    assert row["n_judge_error"] == 1
+
+
+def test_model_with_many_failures_is_listed_but_not_ranked_and_sorted_last(tmp_db):
+    db.upsert_model("m2", "m2", "groq", "cloud")
+    _add(tmp_db, 0, 5.0, 100.0)                       # m1: one valid, high score...
+    _add(tmp_db, 1, None, None, status="error")       # ...but half its results failed
+    _add(tmp_db, 0, 2.0, 100.0, model_id="m2")        # m2: lower score, all valid
+    rows = db.get_leaderboard()
+    assert [r["model_id"] for r in rows] == ["m2", "m1"]
+    assert [r["ranked"] for r in rows] == [True, False]
+
+
+# ---------------------------------------------------------------------------
+# Allrounder: one formula for the whole table
+# ---------------------------------------------------------------------------
+
+def test_allrounder_consistency_needs_every_dataset_and_is_not_scored(tmp_db):
+    db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
+    _dataset_run("basic", [4.0, 4.0, 4.0], reps=3)
+    _dataset_run("hard", [2.0], task_id="h1")
+    row = db.get_allrounder("all")[0]
+    assert row["consistency_std"] is None  # hard has none
+    assert row["overall_score"] == pytest.approx(3.0)
+
+
+def test_allrounder_overall_is_the_correctness_even_with_consistency(tmp_db):
+    db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
+    _dataset_run("basic", [4.0, 4.0, 4.0], reps=3)          # std 0
+    _dataset_run("hard", [2.0, 2.0, 2.0], reps=3, task_id="h1")  # std 0
+    row = db.get_allrounder("all")[0]
+    assert row["consistency_std"] == pytest.approx(0.0)
+    assert row["overall_score"] == pytest.approx(3.0)
+
+
+def test_allrounder_model_missing_a_dataset_is_not_ranked(tmp_db):
+    db.upsert_model("m2", "m2", "groq", "cloud")
+    db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
+    _dataset_run("basic", [5.0])                              # m1: basic only
+    _dataset_run("basic", [3.0], model_id="m2")               # m2: both datasets
+    _dataset_run("hard", [3.0], task_id="h1", model_id="m2")
+    rows = db.get_allrounder("all")
+    assert [(r["model_id"], r["ranked"]) for r in rows] == [("m2", True), ("m1", False)]
+
+
+# ---------------------------------------------------------------------------
+# Run metadata: generation settings and scoring version
+# ---------------------------------------------------------------------------
+
+def test_run_stores_generation_config_and_scoring_version(tmp_db):
+    run_id = db.create_run(generation_config={"temperature": 0.0, "seed": 42}, scoring_version=2)
+    run = db.get_run(run_id)
+    assert run["generation_config"] == {"temperature": 0.0, "seed": 42}
+    assert run["scoring_version"] == 2
+    listed = next(r for r in db.list_runs() if r["id"] == run_id)
+    assert listed["generation_config"] == {"temperature": 0.0, "seed": 42}
+
+
+def test_new_run_gets_the_current_scoring_version(tmp_db):
+    run = db.get_run(db.create_run())
+    assert run["generation_config"] is None
+    assert run["scoring_version"] == db.SCORING_VERSION
+
+
+def test_list_runs_is_newest_first(tmp_db):
+    newer = db.create_run()
+    assert [r["id"] for r in db.list_runs()][:2] == [newer, tmp_db]
+
+
+def test_migration_adds_run_metadata_columns(tmp_path, monkeypatch):
+    path = tmp_path / "old_runs.db"
+    conn = sqlite3.connect(path)
+    conn.execute("CREATE TABLE runs (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at TEXT, finished_at TEXT, status TEXT)")
+    conn.execute("INSERT INTO runs (status) VALUES ('completed')")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(db, "DB_PATH", path)
+    db.init_db()
+    run = db.get_run(1)
+    assert run["generation_config"] is None
+    assert run["scoring_version"] is None
+
+
+# ---------------------------------------------------------------------------
+# Scoring versions: scores of different formulas are never mixed
+# ---------------------------------------------------------------------------
+
+def _old_version_run(score):
+    """A completed run as an older version of the code would have left it (no version)."""
+    run_id = db.create_run()
+    db.finish_run(run_id, "completed")
+    with db.get_connection() as conn:
+        conn.execute("UPDATE runs SET scoring_version = NULL WHERE id = ?", (run_id,))
+    _add(run_id, 0, score, 100.0)
+    return run_id
+
+
+def test_scope_all_ignores_runs_of_an_older_scoring_version(tmp_db):
+    _add(tmp_db, 0, 4.0, 100.0)
+    _old_version_run(1.0)
+    assert db.get_leaderboard("all")[0]["correctness"] == 4.0
+
+
+def test_scope_last_skips_a_newer_run_of_an_older_scoring_version(tmp_db):
+    _add(tmp_db, 0, 4.0, 100.0)
+    _old_version_run(1.0)  # newer id, but old formulas
+    assert db.get_leaderboard("last", db.DEFAULT_DATASET)[0]["correctness"] == 4.0
+
+
+def test_an_old_version_run_can_still_be_inspected_by_id(tmp_db):
+    old = _old_version_run(1.0)
+    assert db.get_leaderboard(old)[0]["correctness"] == 1.0
+
+
+def test_task_stats_count_only_comparable_runs(tmp_db):
+    _add(tmp_db, 0, 4.0, 100.0)
+    _old_version_run(1.0)
+    failed = db.create_run()
+    db.finish_run(failed, "failed")
+    _add(failed, 0, 0.0, 100.0)
+    assert db.get_task_stats()["t1"] == {"n_valid": 1, "avg_score": 4.0}

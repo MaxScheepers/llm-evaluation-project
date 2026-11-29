@@ -10,13 +10,17 @@ interface Props {
   onReset: () => void;
 }
 
-function fmt(n: number, decimals = 2) {
-  return n.toFixed(decimals);
+const UNRANKED_HINT =
+  "fewer than 90% of their answers are valid (judge errors excluded), or (allrounder) a " +
+  "dataset is missing. Their average would only cover the tasks that worked.";
+
+function fmt(n: number | null, decimals = 2) {
+  return n === null ? "–" : n.toFixed(decimals);
 }
 
 export default function LeaderboardTable({ data, view, isRunning, onReset }: Props) {
   const allrounder = view.dataset === null;
-  const consistencyOmitted = data.length > 0 && !data[0].consistency_in_score;
+  const hasUnranked = data.some((row) => !row.ranked);
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 overflow-hidden">
       <div className="flex items-center justify-between px-4 py-3 border-b border-gray-800">
@@ -43,7 +47,7 @@ export default function LeaderboardTable({ data, view, isRunning, onReset }: Pro
             <th className="px-4 py-3 text-left">Type</th>
             <th className="px-4 py-3 text-right">Correctness</th>
             <th className="px-4 py-3 text-right">Latency (ms)</th>
-            <th className="px-4 py-3 text-right">Consistency σ</th>
+            <th className="px-4 py-3 text-right" title="Std of the score across repetitions (needs 3+). A determinism check, not part of the overall score.">Consistency σ</th>
             <th className="px-4 py-3 text-right" title="Valid results / all results. Only valid results enter the statistics.">Valid</th>
             {allrounder && <th className="px-4 py-3 text-right" title="Datasets the average covers">Datasets</th>}
             <th className="px-4 py-3 text-right">Overall</th>
@@ -60,9 +64,13 @@ export default function LeaderboardTable({ data, view, isRunning, onReset }: Pro
           {data.map((row, i) => (
             <tr
               key={row.model_id}
-              className="border-b border-gray-800 last:border-0 hover:bg-gray-800/50 transition-colors"
+              className={`border-b border-gray-800 last:border-0 hover:bg-gray-800/50 transition-colors ${
+                row.ranked ? "" : "opacity-50"
+              }`}
+              title={row.ranked ? undefined : UNRANKED_HINT}
             >
-              <td className="px-4 py-3 text-gray-500">{i + 1}</td>
+              {/* Ranked rows come first (backend order), so i + 1 is the rank. */}
+              <td className="px-4 py-3 text-gray-500">{row.ranked ? i + 1 : "–"}</td>
               <td className="px-4 py-3">
                 <Link
                   href={`/models/${encodeURIComponent(row.model_id)}?${viewQuery(view)}`}
@@ -85,7 +93,7 @@ export default function LeaderboardTable({ data, view, isRunning, onReset }: Pro
               <td className="px-4 py-3 text-right">{fmt(row.correctness)}</td>
               <td className="px-4 py-3 text-right">{fmt(row.latency_ms, 0)}</td>
               <td className="px-4 py-3 text-right">
-                {row.consistency_std === null ? "–" : fmt(row.consistency_std)}
+                {fmt(row.consistency_std)}
               </td>
               <td className="px-4 py-3 text-right text-gray-400">
                 {row.n_valid}/{row.n_total}
@@ -102,10 +110,9 @@ export default function LeaderboardTable({ data, view, isRunning, onReset }: Pro
           ))}
         </tbody>
       </table>
-      {consistencyOmitted && (
+      {hasUnranked && (
         <p className="border-t border-gray-800 px-4 py-2 text-xs text-gray-500">
-          Consistency is not part of the overall score: it needs a run with at least 3 repetitions
-          and is not available for every model here.
+          Greyed-out models are not ranked: {UNRANKED_HINT}
         </p>
       )}
     </div>

@@ -20,6 +20,12 @@ log = logging.getLogger("models")
 # Per-request timeout for Ollama. Covers loading the model into memory plus generation.
 OLLAMA_TIMEOUT_S = 300.0
 
+# Sampling settings for every model under test, local and cloud alike, so that the
+# comparison is fair (Ollama would otherwise sample at its default temperature 0.8).
+# A run stores this dict. With temperature 0 the consistency metric checks how
+# deterministic a model is rather than how much its answers vary.
+GENERATION_CONFIG: dict[str, float | int] = {"temperature": 0.0, "seed": 42}
+
 @dataclass
 class ModelResponse:
     text: str
@@ -57,7 +63,12 @@ class OllamaModel(BaseModel):
 
     async def generate(self, prompt: str) -> ModelResponse:
         url = f"{self.base_url}/api/generate"
-        payload = {"model": self.ollama_model_name, "prompt": prompt, "stream": False}
+        payload = {
+            "model": self.ollama_model_name,
+            "prompt": prompt,
+            "stream": False,
+            "options": dict(GENERATION_CONFIG),
+        }
         start = time.perf_counter()
         async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT_S) as client:
             resp = await client.post(url, json=payload)
@@ -103,7 +114,8 @@ class GroqModel(BaseModel):
         response = await self._client.chat.completions.create(
             model=self.groq_model_name,
             messages=[{"role": "user", "content": prompt}],
-            temperature=0.0,
+            temperature=GENERATION_CONFIG["temperature"],
+            seed=GENERATION_CONFIG["seed"],
         )
         latency_ms = (time.perf_counter() - start) * 1000
 

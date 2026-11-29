@@ -103,6 +103,17 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
           )}
         </span>
         <span className="text-gray-400">
+          Sampling:{" "}
+          <span className="text-gray-200">
+            {run.generation_config
+              ? Object.entries(run.generation_config).map(([k, v]) => `${k} ${v}`).join(", ")
+              : "not recorded"}
+          </span>
+        </span>
+        <span className="text-gray-400" title="Version of the scoring formulas. Scores of different versions are not comparable.">
+          Scoring: <span className="text-gray-200">v{run.scoring_version ?? 1}</span>
+        </span>
+        <span className="text-gray-400">
           Results: <span className="text-gray-200">{results.length}</span>
           <span className="text-gray-500"> ({count("ok")} ok, {count("error")} error, {count("judge_error")} judge error)</span>
         </span>

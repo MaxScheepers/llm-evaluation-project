@@ -178,8 +178,9 @@ export default function RunButton({ onRunStart, onRunComplete }: Props) {
                 <span>5 — thorough</span>
               </div>
               <p className="text-xs text-gray-500 mt-2">
-                Consistency is only measured from 3 repetitions. Below that, the score is
-                the correctness alone.
+                Models run with temperature 0 and a fixed seed, so repetitions mostly repeat
+                the same answer. From 3 repetitions consistency is shown as a determinism check;
+                it does not change the score.
               </p>
             </div>
 

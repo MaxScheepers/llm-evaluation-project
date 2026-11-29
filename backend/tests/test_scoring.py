@@ -142,6 +142,20 @@ def test_embedding_negative_similarity_clamped_to_zero(monkeypatch):
     assert scoring.embedding_similarity("a", "b") == 0.0
 
 
+def test_embedding_at_or_below_the_floor_scores_zero(monkeypatch):
+    # cosine 0.3 = EMBED_FLOOR: an off-topic answer gets no points
+    table = {"a": [1.0, 0.0], "b": [0.3, (1 - 0.3**2) ** 0.5]}
+    monkeypatch.setattr(scoring, "_get_embedder", lambda: FakeEmbedder(table))
+    assert scoring.embedding_similarity("a", "b") == pytest.approx(0.0, abs=1e-3)
+
+
+def test_embedding_rescales_from_the_floor_to_one(monkeypatch):
+    # cosine 0.65 is halfway between the floor 0.3 and 1.0 -> 2.5
+    table = {"a": [1.0, 0.0], "b": [0.65, (1 - 0.65**2) ** 0.5]}
+    monkeypatch.setattr(scoring, "_get_embedder", lambda: FakeEmbedder(table))
+    assert scoring.embedding_similarity("a", "b") == pytest.approx(2.5, abs=1e-3)
+
+
 def test_embedding_empty_strings_do_not_raise(monkeypatch):
     monkeypatch.setattr(scoring, "_get_embedder", lambda: FakeEmbedder({"": [1.0, 0.0], "x": [1.0, 0.0]}))
     result = scoring.embedding_similarity("", "x")
@@ -184,46 +198,81 @@ def test_judge_failure_does_not_call_embedding(monkeypatch):
 # llm_judge: parsing and scoring
 # ---------------------------------------------------------------------------
 
-def test_judge_averages_three_criteria(monkeypatch):
+# Weighted 0.6 / 0.25 / 0.15, then rescaled from 1–5 to 0–5:
+# (4, 5, 3) -> 2.4 + 1.25 + 0.45 = 4.1 -> (4.1 - 1) / 4 * 5 = 3.875
+
+def test_judge_weights_and_rescales_the_criteria(monkeypatch):
     _patch_judge(monkeypatch, content='{"correctness": 4, "completeness": 5, "clarity": 3}')
-    assert _judge() == 4.0
+    assert _judge() == 3.875
+
+
+def test_judge_perfect_answer_is_five_and_worst_is_zero(monkeypatch):
+    _patch_judge(monkeypatch, content='{"correctness": 5, "completeness": 5, "clarity": 5}')
+    assert _judge() == 5.0
+    _patch_judge(monkeypatch, content='{"correctness": 1, "completeness": 1, "clarity": 1}')
+    assert _judge() == 0.0
+
+
+def test_judge_low_correctness_caps_the_score(monkeypatch):
+    # A rule violation caps correctness at 2. Perfect form must not lift the score above it:
+    # weighted would be 3.2, the gate caps it at 2 -> (2 - 1) / 4 * 5 = 1.25
+    _patch_judge(monkeypatch, content='{"correctness": 2, "completeness": 5, "clarity": 5}')
+    assert _judge() == 1.25
+
+
+def test_judge_gate_does_not_apply_above_two(monkeypatch):
+    # (3, 5, 5) -> 1.8 + 1.25 + 0.75 = 3.8 -> 3.5
+    _patch_judge(monkeypatch, content='{"correctness": 3, "completeness": 5, "clarity": 5}')
+    assert _judge() == 3.5
 
 
 def test_judge_parses_json_in_code_fences(monkeypatch):
     _patch_judge(monkeypatch, content='```json\n{"correctness": 4, "completeness": 5, "clarity": 3}\n```')
-    assert _judge() == 4.0
+    assert _judge() == 3.875
 
 
-def test_judge_missing_criterion_defaults_to_three(monkeypatch):
-    _patch_judge(monkeypatch, content='{"correctness": 4, "completeness": 5}')
-    assert _judge() == pytest.approx((4 + 5 + 3) / 3, abs=1e-3)
+@pytest.mark.parametrize("content", [
+    '{"correctness": 4, "completeness": 5}',                         # missing
+    '{"correctness": 4, "completeness": 5, "clarity": null}',        # null
+    '{"correctness": 4, "completeness": 5, "clarity": "good"}',      # not a number
+    '{"correctness": 4, "completeness": 5, "clarity": true}',        # bool
+])
+def test_judge_missing_or_invalid_criterion_is_a_judge_error(monkeypatch, content):
+    # No made-up default: an invented score would end up in the statistics.
+    _patch_judge(monkeypatch, content=content)
+    with pytest.raises(scoring.JudgeError) as exc:
+        _judge()
+    assert exc.value.raw == content
 
 
 def test_judge_string_values_are_converted(monkeypatch):
     _patch_judge(monkeypatch, content='{"correctness": "4", "completeness": "5", "clarity": "3"}')
-    assert _judge() == 4.0
+    assert _judge() == 3.875
 
 
 def test_judge_rounds_to_three_decimals(monkeypatch):
+    # (4, 4, 5) -> 2.4 + 1.0 + 0.75 = 4.15 -> 3.9375 -> 3.938 (or 3.937 by float rounding)
     _patch_judge(monkeypatch, content='{"correctness": 4, "completeness": 4, "clarity": 5}')
-    assert _judge() == 4.333
+    result = _judge()
+    assert result == round(result, 3)
+    assert result == pytest.approx(3.9375, abs=1e-3)
 
 
 def test_judge_braces_inside_reasoning_are_fine(monkeypatch):
     _patch_judge(monkeypatch, content='{"correctness": 4, "completeness": 4, "clarity": 4, "reasoning": "score {high}"}')
-    assert _judge() == 4.0
+    assert _judge() == 3.75
 
 
 def test_judge_clamps_out_of_range_scores(monkeypatch):
-    # 6 -> 5, 0 -> 1, 5 stays. Average (5 + 1 + 5) / 3 = 3.667
+    # 6 -> 5, 0 -> 1, 5 stays: 3.0 + 0.25 + 0.75 = 4.0 -> 3.75
     _patch_judge(monkeypatch, content='{"correctness": 6, "completeness": 0, "clarity": 5}')
-    assert _judge() == 3.667
+    assert _judge() == 3.75
 
 
-def test_judge_result_always_within_one_to_five(monkeypatch):
+def test_judge_result_always_within_zero_to_five(monkeypatch):
     _patch_judge(monkeypatch, content='{"correctness": 99, "completeness": -40, "clarity": 1000}')
     result = _judge()
-    assert 1.0 <= result <= 5.0
+    assert 0.0 <= result <= 5.0
 
 
 def test_judge_prompt_contains_question_reference_and_answer(monkeypatch):
@@ -245,7 +294,7 @@ def test_judge_returns_criteria_reasoning_model_and_raw(monkeypatch):
     _patch_judge(monkeypatch, content=content)
     result = _judge_detail()
     assert (result.correctness, result.completeness, result.clarity) == (4.0, 5.0, 3.0)
-    assert result.score == 4.0
+    assert result.score == 3.875
     assert result.reasoning == "Fine answer."
     assert result.model == scoring.JUDGE_MODEL
     assert result.raw == content
@@ -322,6 +371,41 @@ def test_score_detailed_carries_judge_details_only_for_llm_judge(monkeypatch):
     assert judged.score == 3.5 and judged.judge is detail
     plain = asyncio.run(scoring.score_detailed("exact_match", "q", "Paris", "paris"))
     assert plain.score == 5.0 and plain.judge is None
+
+
+def test_score_routes_label_match():
+    assert asyncio.run(scoring.score("label_match", "q", "fraud", "Fraud.")) == 5.0
+
+
+# ---------------------------------------------------------------------------
+# label_match
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("answer", ["fraud", "Fraud.", "  FRAUD  "])
+def test_label_match_accepts_the_bare_label(answer):
+    assert scoring.label_match("fraud", answer) == 5.0
+
+
+@pytest.mark.parametrize("answer", ["account_access", "Account access", "account-access."])
+def test_label_match_treats_underscores_spaces_and_dashes_alike(answer):
+    assert scoring.label_match("account_access", answer) == 5.0
+
+
+@pytest.mark.parametrize("answer", ["not payments but fraud", "fraud or payments", "The queue is fraud", ""])
+def test_label_match_rejects_anything_but_one_label(answer):
+    # exact_match would count these as hits; a classifier must commit to one label
+    assert scoring.label_match("fraud", answer) == 0.0
+
+
+def test_label_match_accepts_alternatives():
+    assert scoring.label_match("fraud|scam", "scam") == 5.0
+
+
+def test_every_scoring_method_is_dispatched():
+    for method in scoring.SCORING_METHODS:
+        if method in ("llm_judge", "embedding_similarity"):
+            continue  # need the judge / the embedder, covered above
+        assert asyncio.run(scoring.score(method, "q", "x", "x")) == 5.0
 
 
 def test_score_unknown_method_raises():
