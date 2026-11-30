@@ -38,10 +38,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import httpx
 import numpy as np
 
-from config import JUDGE_MODEL, OLLAMA_BASE_URL, OLLAMA_TIMEOUT_S
+from config import JUDGE_MODEL
+from ollama_client import ollama_post
 from retry import attempts_for, with_retry
 
 if TYPE_CHECKING:
@@ -205,10 +205,7 @@ async def _ollama_judge_call(prompt: str) -> str:
         "keep_alive": "30m",  # keep the judge loaded between calls
         "options": {"temperature": 0.0},
     }
-    async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT_S) as client:
-        resp = await client.post(f"{OLLAMA_BASE_URL}/api/chat", json=payload)
-        resp.raise_for_status()
-        return resp.json()["message"]["content"]
+    return (await ollama_post("/api/chat", payload))["message"]["content"]
 
 
 async def warm_up_judge() -> None:
@@ -220,9 +217,7 @@ async def warm_up_judge() -> None:
         "keep_alive": "30m",
         "options": {"num_predict": 1},
     }
-    async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT_S) as client:
-        resp = await client.post(f"{OLLAMA_BASE_URL}/api/chat", json=payload)
-        resp.raise_for_status()
+    await ollama_post("/api/chat", payload)
 
 
 # Correctness dominates: a clear, complete answer with wrong facts must not score well.

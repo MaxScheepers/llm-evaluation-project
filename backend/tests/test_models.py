@@ -11,6 +11,7 @@ import pytest
 
 import config
 import models
+import ollama_client
 
 
 def test_no_keys_returns_only_ollama_models(monkeypatch):
@@ -95,7 +96,7 @@ def test_ollama_sends_the_shared_generation_config(monkeypatch):
             sent.update(json)
             return _FakeResponse()
 
-    monkeypatch.setattr(models.httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(ollama_client.httpx, "AsyncClient", FakeClient)
     response = asyncio.run(models.OllamaModel("llama3.1:8b").generate("p"))
     assert response.text == "hi"
     assert sent["options"] == models.GENERATION_CONFIG

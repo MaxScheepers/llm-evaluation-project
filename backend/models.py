@@ -9,9 +9,8 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
-import httpx
-
-from config import GENERATION_CONFIG, GROQ_MODELS, OLLAMA_BASE_URL, OLLAMA_MODELS, OLLAMA_TIMEOUT_S
+from config import GENERATION_CONFIG, GROQ_MODELS, OLLAMA_BASE_URL, OLLAMA_MODELS
+from ollama_client import ollama_post
 
 log = logging.getLogger("models")
 
@@ -51,7 +50,6 @@ class OllamaModel(BaseModel):
         self.model_id = f"ollama-{ollama_model_name.replace(':', '-')}"
 
     async def generate(self, prompt: str) -> ModelResponse:
-        url = f"{self.base_url}/api/generate"
         payload = {
             "model": self.ollama_model_name,
             "prompt": prompt,
@@ -59,10 +57,7 @@ class OllamaModel(BaseModel):
             "options": dict(GENERATION_CONFIG),
         }
         start = time.perf_counter()
-        async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT_S) as client:
-            resp = await client.post(url, json=payload)
-            resp.raise_for_status()
-            data = resp.json()
+        data = await ollama_post("/api/generate", payload, self.base_url)
         latency_ms = (time.perf_counter() - start) * 1000
         return ModelResponse(text=data.get("response", "").strip(), latency_ms=latency_ms)
 
@@ -71,9 +66,7 @@ class OllamaModel(BaseModel):
         does not include the load time in its latency."""
         payload = {"model": self.ollama_model_name, "prompt": "ok", "stream": False,
                    "options": {"num_predict": 1}}
-        async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT_S) as client:
-            resp = await client.post(f"{self.base_url}/api/generate", json=payload)
-            resp.raise_for_status()
+        await ollama_post("/api/generate", payload, self.base_url)
 
 
 # ---------------------------------------------------------------------------
