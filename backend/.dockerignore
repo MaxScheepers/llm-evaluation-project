@@ -1,7 +1,7 @@
-# Secrets niemals ins Image
+# Never copy secrets into the image
 .env
 
-# Laufzeit-Daten — werden per Volume gemountet, nicht eingebaut
+# Runtime data is mounted as a volume, not built into the image
 results/
 
 # Python-Bytecode
@@ -10,7 +10,7 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 
-# Virtuelle Umgebungen
+# Virtual environments
 .venv/
 venv/
 
@@ -20,3 +20,9 @@ venv/
 
 # OS
 .DS_Store
+
+# Development files
+.pytest_cache/
+.coverage
+.coveragerc
+ruff.toml

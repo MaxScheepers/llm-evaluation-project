@@ -1,2 +1,2 @@
-# Git trackt keine leeren Ordner — diese Datei stellt sicher dass results/ im Repo vorhanden ist.
-# eval.db selbst ist in .gitignore ausgeschlossen.
+# Git does not track empty folders. This file keeps results/ in the repository.
+# The databases themselves (*.db) are ignored in .gitignore.

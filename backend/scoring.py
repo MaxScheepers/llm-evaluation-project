@@ -21,12 +21,12 @@ builtins such as abs or sorted). Acceptable for a local prototype that only runs
 models we chose ourselves; do not use it for untrusted input.
 """
 
+import asyncio
+import hashlib
 import json
 import logging
 import os
 import re
-import asyncio
-import hashlib
 import secrets
 import shutil
 import signal
@@ -287,7 +287,8 @@ async def judge(question: str, reference: str, model_answer: str) -> JudgeResult
 
     raw: str | None = None
     try:
-        raw = (await with_retry(lambda: _ollama_judge_call(prompt), attempts=attempts_for("ollama"), label="judge")).strip()
+        raw = await with_retry(lambda: _ollama_judge_call(prompt), attempts=attempts_for("ollama"), label="judge")
+        raw = raw.strip()
 
         # Strip markdown code fences if present
         cleaned = re.sub(r"^```(?:json)?\s*", "", raw)
@@ -574,7 +575,8 @@ async def run_unit_tests(model_answer: str, tests: list[str]) -> UnitTestOutcome
             tail = stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or ["no output"]
             return UnitTestOutcome(0, total, f"0/{total} tests passed; no test result ({_clip(tail[0])})")
         if "load_error" in payload:
-            return UnitTestOutcome(0, total, f"0/{total} tests passed; code failed to load: {_clip(str(payload['load_error']))}")
+            reason = _clip(str(payload["load_error"]))
+            return UnitTestOutcome(0, total, f"0/{total} tests passed; code failed to load: {reason}")
         results = payload.get("results")
         if not isinstance(results, list) or len(results) != total:
             return UnitTestOutcome(0, total, f"0/{total} tests passed; malformed test result")

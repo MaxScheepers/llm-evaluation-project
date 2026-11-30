@@ -6,7 +6,6 @@
 # Python
 __pycache__/
 *.py[cod]
-*.pyo
 .venv/
 venv/
 *.egg-info/
@@ -14,9 +13,11 @@ dist/
 build/
 .mypy_cache/
 .ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/
 
 # SQLite database (generated at runtime)
-results/eval.db
 results/*.db
 
 # OS
@@ -31,11 +32,8 @@ Thumbs.db
 frontend/.next/
 frontend/node_modules/
 frontend/out/
+frontend/*.tsbuildinfo
 frontend/.env.local
 
 # Tilt
 .tilt_modules/
-
-# Personal notes (not for repo)
-LEARNING.md
-DOCS.md

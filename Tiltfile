@@ -1,49 +1,25 @@
-# Tiltfile
-# Gestartet mit: tilt up
-# Gestoppt mit:  tilt down (Ctrl+C im Terminal)
-#
-# Starlark-Syntax — sieht aus wie Python, ist eine abgespeckte Version davon.
+# Start with: tilt up
+# Stop with:  Ctrl+C, then tilt down
 
-# ── 1. Docker-Image definieren ─────────────────────────────────────────────
-#
-# docker_build() sagt Tilt: "Dieses Image gehört zu diesem Ordner."
-# Tilt übernimmt ab jetzt die Kontrolle über den Build-Prozess.
-#
-# Parameter:
-#   "llm-eval-backend"  → Name des Images (muss mit docker-compose.yml übereinstimmen)
-#   "./backend"         → Build-Kontext (wo liegt das Dockerfile)
-#
+# ── Backend ────────────────────────────────────────────────────────────────
+# The image name must match the one in docker-compose.yml.
 docker_build(
     "llm-eval-backend",
     "./backend",
-
-    # live_update: Das ist der Kern von Tilt.
-    # Anstatt bei jeder Änderung das komplette Image neu zu bauen,
-    # schaut Tilt zuerst: "Kann ich das schneller lösen?"
-    #
-    # sync() kopiert geänderte Dateien direkt in den laufenden Container:
-    #   - Quelle: "./backend"  (dein lokaler Ordner)
-    #   - Ziel:   "/app"       (WORKDIR im Container, aus dem Dockerfile)
-    #
-    # restart_container() startet den Container nach dem Sync neu, damit uvicorn
-    # die Änderungen lädt. pkill ist im python:3.11-slim-Image nicht vorhanden.
-    #
+    # Copy changed files into the running container instead of rebuilding, then
+    # restart it so uvicorn loads them. The restart aborts a running evaluation.
+    # (pkill is not available in the python:3.11-slim image.)
     live_update=[
         sync("./backend", "/app"),
         restart_container(),
     ],
-
-    # ignore: Diese Dateien/Ordner werden von Tilt komplett ignoriert.
-    # Ändert sich nur eval.db, soll kein Rebuild ausgelöst werden.
+    # A change to the database must not trigger a rebuild.
     ignore=["**/__pycache__", "**/*.pyc", "../results/"],
 )
 
 # ── Frontend (Next.js) ─────────────────────────────────────────────────────
-#
-# node_modules wird nicht gesynct — das läuft nur im Container.
-# Änderungen an Quellcode werden direkt in den Container kopiert;
-# Next.js Hot Reload übernimmt den Rest (kein Neustart nötig).
-#
+# Source changes are synced and picked up by Next.js hot reload. A dependency
+# change rebuilds the image; node_modules exists only inside the container.
 docker_build(
     "llm-eval-frontend",
     "./frontend",
@@ -54,23 +30,10 @@ docker_build(
     ignore=["./frontend/node_modules", "./frontend/.next"],
 )
 
-# ── 2. docker-compose einbinden ────────────────────────────────────────────
-#
-# Tilt liest die bestehende docker-compose.yml und startet alle Services daraus.
-# Wir müssen das Rad nicht neu erfinden — Tilt und docker-compose arbeiten zusammen.
-#
+# ── Services ───────────────────────────────────────────────────────────────
 docker_compose("./docker-compose.yml")
 
-# ── 3. Ressource konfigurieren ─────────────────────────────────────────────
-#
-# dc_resource() erlaubt es einzelne Services aus der docker-compose.yml
-# mit zusätzlichen Tilt-Einstellungen zu versehen.
-#
-# resource_deps: Wenn es später einen frontend-Service gibt, kann man hier
-# angeben dass er erst startet wenn das backend bereit ist.
-#
-# links: Fügt im Tilt-Dashboard klickbare Links hinzu.
-#
+# Clickable links in the Tilt dashboard.
 dc_resource(
     "backend",
     links=[

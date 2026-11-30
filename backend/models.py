@@ -3,7 +3,6 @@ Model connectors for Ollama (local) and Groq.
 Each connector exposes a uniform async interface: generate(prompt) -> (text, latency_ms).
 """
 
-import asyncio
 import logging
 import os
 import time

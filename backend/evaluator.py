@@ -25,11 +25,11 @@ from database import (
     finish_run,
     get_all_tasks,
     get_task_coverage,
+    init_db,
     insert_result,
     task_hash,
     upsert_model,
     upsert_tasks,
-    init_db,
 )
 from models import GENERATION_CONFIG, BaseModel, build_default_models
 from retry import attempts_for, with_retry

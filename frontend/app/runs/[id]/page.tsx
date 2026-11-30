@@ -43,7 +43,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
     api.runDetail(runId).then(setDetail).catch(() => setError(`Run ${runId} not found.`));
   }, [runId]);
 
-  const results = detail?.results ?? [];
+  const results = useMemo(() => detail?.results ?? [], [detail]);
   const filtered = useMemo(
     () => results.filter(
       (r) => (!model || r.model_name === model) && (!category || r.category === category) && (!status || r.status === status),

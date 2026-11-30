@@ -1,31 +1,24 @@
-# docker-compose.yml
-# Startet den gesamten Stack mit: docker compose up --build
-#
-# Konzept: Jeder Service ist ein Container. Sie teilen sich ein
-# gemeinsames Netzwerk ("llm-eval-net") und können sich gegenseitig
-# über den Service-Namen ansprechen (z.B. http://backend:8000).
+# Start the whole stack with: docker compose up --build
+# (or "just start" for live reload through Tilt)
 
 services:
 
   # ── Backend (FastAPI) ─────────────────────────────────────────────────────
   backend:
-    image: llm-eval-backend  # expliziter Name — Tilt referenziert das Image hierüber
+    image: llm-eval-backend  # explicit name: Tilt refers to the image by it
     build:
-      context: ./backend   # Docker sucht hier nach dem Dockerfile
+      context: ./backend   # directory that contains the Dockerfile
     ports:
-      - "8000:8000"        # host:container — localhost:8000 → Container:8000
+      - "8000:8000"        # host:container
     env_file:
-      - path: .env         # Lädt GROQ_API_KEY aus deiner .env
-        required: false    # Kein Fehler wenn .env noch nicht existiert (z.B. nach Clone)
+      - path: .env         # provides GROQ_API_KEY
+        required: false    # no error if .env does not exist yet (fresh clone)
     environment:
-      # host.docker.internal ist ein von Docker auf Mac/Windows automatisch
-      # bereitgestellter DNS-Name, der auf den Host-Rechner zeigt.
-      # So erreicht der Container dein lokal laufendes Ollama.
+      # host.docker.internal is provided by Docker Desktop and points to the host,
+      # so the container can reach the Ollama instance running there.
       OLLAMA_BASE_URL: http://host.docker.internal:11434
     volumes:
-      # Das results/-Verzeichnis wird als Volume gemountet.
-      # Dadurch bleibt eval.db auf deinem Host erhalten, auch wenn
-      # der Container neu gebaut oder gelöscht wird.
+      # Mounted so that eval.db survives a rebuild or removal of the container.
       - ./results:/app/results
       - ./data:/data
     networks:
@@ -34,7 +27,7 @@ services:
 
   # ── Frontend (Next.js) ───────────────────────────────────────────────────
   frontend:
-    image: llm-eval-frontend  # expliziter Name — Tilt referenziert das Image hierüber
+    image: llm-eval-frontend  # explicit name: Tilt refers to the image by it
     build:
       context: ./frontend
     ports:

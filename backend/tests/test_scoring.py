@@ -8,13 +8,11 @@ No real embedding model and no network calls:
 
 import asyncio
 import threading
-import types
 
 import numpy as np
 import pytest
 
 import scoring
-
 
 # ---------------------------------------------------------------------------
 # Helpers
