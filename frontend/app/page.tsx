@@ -22,10 +22,6 @@ function describeView(view: ReturnType<typeof useView>[0], runs: Run[]): string 
     const run = ofDataset.find((r) => r.id === view.run);
     return run ? `Run #${run.id} · ${plural(run.repetitions)} · ${run.status}` : `Run #${view.run}`;
   }
-  if (view.scope === "last") {
-    const last = ofDataset.find((r) => r.comparable);
-    return last ? `Run #${last.id} · ${plural(last.repetitions)}` : "No comparable run yet";
-  }
   return "All runs of this dataset combined";
 }
 

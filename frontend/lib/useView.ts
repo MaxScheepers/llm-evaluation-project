@@ -7,6 +7,7 @@ import { Scope, View, viewQuery } from "@/lib/api";
 /**
  * The view (dataset, scope, run) lives in the URL, so a reload and links keep it.
  * Defaults: allrounder (no dataset), scope = last run.
+ * A dataset without a run always means all runs of that dataset.
  */
 export function useView(): [View, (change: Partial<View>) => void] {
   const params = useSearchParams();
@@ -17,7 +18,8 @@ export function useView(): [View, (change: Partial<View>) => void] {
   const runParam = Number(params.get("run"));
   const view: View = {
     dataset,
-    scope: (params.get("scope") === "all" ? "all" : "last") as Scope,
+    // Also covers old links with a dataset and scope=last, which no tab can show.
+    scope: (dataset !== null || params.get("scope") === "all" ? "all" : "last") as Scope,
     // A run only makes sense together with a dataset.
     run: dataset !== null && Number.isInteger(runParam) && runParam > 0 ? runParam : null,
   };
