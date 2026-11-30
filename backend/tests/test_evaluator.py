@@ -252,12 +252,20 @@ def _plan_tasks():
     return tasks
 
 
+def _coverage(monkeypatch, coverage, finished_runs=0):
+    """Fake task coverage, so plan_run does not read the database."""
+    monkeypatch.setattr(evaluator, "get_task_coverage", lambda dataset: coverage)
+    monkeypatch.setattr(evaluator, "count_comparable_runs", lambda dataset: finished_runs)
+
+
 def test_plan_run_counts_evaluations_and_judge_calls(monkeypatch, tracker):
     monkeypatch.setattr(evaluator, "load_tasks", lambda dataset: _plan_tasks())
+    _coverage(monkeypatch, {"a2": 1, "b2": 1})  # the exact_match tasks were already used
     models = [FakeModel("g", "groq", tracker), FakeModel("o", "ollama", tracker)]
     plan = evaluator.plan_run(models, repetitions=3, tasks_per_category=2, dataset="d")
     # 2 categories x 2 tasks (both llm_judge) = 4 tasks
     assert plan["tasks"] == 4
+    assert plan["task_ids"] == ["a0", "a1", "b0", "b1"]
     assert plan["categories"] == ["a", "b"]
     assert plan["evaluations"] == 2 * 4 * 3
     assert plan["judge_calls"] == 2 * 4 * 3
@@ -271,15 +279,17 @@ def test_plan_run_without_limit_uses_all_tasks(monkeypatch, tracker):
     assert plan["judge_calls"] == 4  # 2 of 3 tasks per category use the judge
 
 
-def test_plan_run_picks_the_same_tasks_as_the_run(monkeypatch, tracker):
-    """Tasks are limited after sorting by (category, id), like database.get_all_tasks()."""
+def test_plan_run_lists_selected_tasks_sorted_by_category_and_id(monkeypatch, tracker):
     unsorted = [
-        {"id": "z", "category": "a", "scoring_method": "exact_match"},
-        {"id": "b", "category": "a", "scoring_method": "llm_judge"},
+        {"id": "z", "category": "b", "scoring_method": "exact_match"},
+        {"id": "y", "category": "a", "scoring_method": "exact_match"},
+        {"id": "x", "category": "b", "scoring_method": "llm_judge"},
     ]
     monkeypatch.setattr(evaluator, "load_tasks", lambda dataset: unsorted)
+    _coverage(monkeypatch, {"x": 2})
     plan = evaluator.plan_run([FakeModel("g", "groq", tracker)], repetitions=1, tasks_per_category=1, dataset="d")
-    assert plan["judge_calls"] == 1  # "b" sorts before "z" and is the one that runs
+    assert plan["task_ids"] == ["y", "z"]  # "x" was used more often than "z"
+    assert plan["judge_calls"] == 0
 
 
 def test_tasks_removed_from_the_file_are_not_run_or_counted():

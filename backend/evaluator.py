@@ -12,6 +12,7 @@ Flow:
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
@@ -19,9 +20,11 @@ from pathlib import Path
 from typing import Any
 
 from database import (
+    count_comparable_runs,
     create_run,
     finish_run,
     get_all_tasks,
+    get_task_coverage,
     insert_result,
     task_hash,
     upsert_model,
@@ -47,7 +50,9 @@ REQUIRED_TASK_KEYS = {"id", "category", "prompt", "reference_answer", "scoring_m
 # Times each task is run per model. 1: with temperature 0 and a fixed seed, more
 # repetitions mostly repeat the same answer (consistency is a determinism check only).
 REPETITIONS = 1
-TASKS_PER_CATEGORY = 3  # max tasks per category per run (None = all)
+# Max tasks per category per run (None = all). A limited run takes the tasks used least
+# so far, so consecutive small runs rotate through the whole dataset.
+TASKS_PER_CATEGORY = 3
 
 # Max simultaneous calls per provider. Groq: 1000 OTPM rate limit. Ollama: one local
 # model at a time, because test models and the judge share 16 GB of memory.
@@ -106,17 +111,41 @@ def sync_tasks() -> None:
     upsert_tasks([task for tasks in load_datasets().values() for task in tasks])
 
 
-def _limit_tasks(tasks: list[dict[str, Any]], n: int | None) -> list[dict[str, Any]]:
+def _rotation_key(task_id: str, coverage: dict[str, int], salt: int) -> tuple[int, str]:
+    """
+    Least covered first. Ties are broken by a hash instead of the id, so the order changes
+    from run to run (salt = finished runs) but is the same for plan_run and run_evaluation.
+    """
+    tie = hashlib.sha256(f"{task_id}:{salt}".encode()).hexdigest()
+    return coverage.get(task_id, 0), tie
+
+
+def _limit_tasks(
+    tasks: list[dict[str, Any]],
+    n: int | None,
+    coverage: dict[str, int] | None = None,
+    salt: int = 0,
+) -> list[dict[str, Any]]:
+    """
+    Keep at most n tasks per category: the ones covered least so far (see _rotation_key).
+    The input order is kept, so the result stays grouped by category.
+    """
     if n is None:
         return tasks
-    seen: dict[str, int] = {}
-    result = []
+    coverage = coverage or {}
+    per_category: dict[str, list[dict[str, Any]]] = {}
     for t in tasks:
-        cat = t["category"]
-        if seen.get(cat, 0) < n:
-            result.append(t)
-            seen[cat] = seen.get(cat, 0) + 1
-    return result
+        per_category.setdefault(t["category"], []).append(t)
+    chosen: set[str] = set()
+    for group in per_category.values():
+        group.sort(key=lambda t: _rotation_key(t["id"], coverage, salt))
+        chosen.update(t["id"] for t in group[:n])
+    return [t for t in tasks if t["id"] in chosen]
+
+
+def _task_rotation(dataset: str) -> tuple[dict[str, int], int]:
+    """Coverage per task and the tie-break salt for a limited run of `dataset`."""
+    return get_task_coverage(dataset), count_comparable_runs(dataset)
 
 
 async def _evaluate_single(
@@ -224,15 +253,23 @@ def _select_run_tasks(
     file_tasks: list[dict[str, Any]],
     db_tasks: list[dict[str, Any]],
     n: int | None,
+    dataset: str | None = None,
 ) -> list[dict[str, Any]]:
     """
     The tasks a run uses. The dataset file is the source of truth: a task removed from it
     can still sit in the database (upsert never deletes), and is skipped here. Sorted by
-    (category, id) like database.get_all_tasks(), then limited per category.
+    (category, id) like database.get_all_tasks(). With a limit n, each category keeps the
+    n tasks of `dataset` covered least by comparable runs so far (reads the database).
     """
     current_ids = {t["id"] for t in file_tasks}
-    current = [t for t in db_tasks if t["id"] in current_ids]
-    return _limit_tasks(sorted(current, key=lambda t: (t["category"], t["id"])), n)
+    current = sorted(
+        (t for t in db_tasks if t["id"] in current_ids),
+        key=lambda t: (t["category"], t["id"]),
+    )
+    if n is None or dataset is None:
+        return _limit_tasks(current, n)
+    coverage, salt = _task_rotation(dataset)
+    return _limit_tasks(current, n, coverage, salt)
 
 
 def plan_run(
@@ -242,17 +279,18 @@ def plan_run(
     dataset: str,
 ) -> dict[str, Any]:
     """
-    Describe what a run would do, without running it. Uses the same task order and
-    limit as run_evaluation, so the numbers match the real run.
+    Describe what a run would do, without running it. Uses the same task selection as
+    run_evaluation, so the tasks match the real run as long as no run finishes in between.
     """
     file_tasks = load_tasks(dataset)
-    selected = _select_run_tasks(file_tasks, file_tasks, tasks_per_category)
+    selected = _select_run_tasks(file_tasks, file_tasks, tasks_per_category, dataset)
     judge_tasks = sum(1 for t in selected if t["scoring_method"] == "llm_judge")
     return {
         "dataset": dataset,
         "models": [{"model_id": m.model_id, "provider": m.provider, "type": m.model_type} for m in models],
         "categories": sorted({t["category"] for t in selected}),
         "tasks": len(selected),
+        "task_ids": [t["id"] for t in selected],
         "repetitions": repetitions,
         "evaluations": len(models) * len(selected) * repetitions,
         "judge_calls": len(models) * judge_tasks * repetitions,
@@ -275,7 +313,7 @@ async def run_evaluation(
         models:               Override the default model list (useful for testing).
         limits:               Max simultaneous calls per provider (default PROVIDER_LIMITS).
         repetitions:          How many times each task is run per model.
-        tasks_per_category:   Max tasks per category (None = all).
+        tasks_per_category:   Max tasks per category (None = all); the least covered ones are taken.
         warm_up:              Load local models and the judge before the run starts.
     """
     init_db()
@@ -290,7 +328,7 @@ async def run_evaluation(
     # Load and sync tasks (all datasets go into DB; the run uses a limited subset of one)
     raw_tasks = load_tasks(dataset)
     sync_tasks()
-    tasks = _select_run_tasks(raw_tasks, get_all_tasks(), tasks_per_category)
+    tasks = _select_run_tasks(raw_tasks, get_all_tasks(), tasks_per_category, dataset)
 
     uses_judge = any(t["scoring_method"] == "llm_judge" for t in tasks)
     run_id = create_run(

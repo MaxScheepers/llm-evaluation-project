@@ -155,6 +155,7 @@ export interface RunPlan {
   models: { model_id: string; provider: string; type: "local" | "cloud" }[];
   categories: string[];
   tasks: number;
+  task_ids?: string[];
   repetitions: number;
   evaluations: number;
   judge_calls: number;

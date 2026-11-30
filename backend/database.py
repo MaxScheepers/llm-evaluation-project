@@ -579,6 +579,32 @@ def get_task_stats() -> dict[str, dict[str, Any]]:
     return {r["task_id"]: {"n_valid": r["n_valid"], "avg_score": r["avg_score"]} for r in rows}
 
 
+def get_task_coverage(dataset: str) -> dict[str, int]:
+    """
+    Per task of `dataset`: in how many comparable runs (as scope "all") it has at least one
+    result. A limited run picks the least covered tasks, so small runs rotate through the dataset.
+    """
+    with get_connection() as conn:
+        rows = conn.execute(
+            f"""SELECT task_id, COUNT(DISTINCT run_id) AS n_runs
+                FROM results
+                WHERE run_id IN (SELECT id FROM runs WHERE {_COMPARABLE_RUN} AND dataset = :dataset)
+                GROUP BY task_id""",
+            {"scoring_version": SCORING_VERSION, "dataset": dataset},
+        ).fetchall()
+    return {r["task_id"]: r["n_runs"] for r in rows}
+
+
+def count_comparable_runs(dataset: str) -> int:
+    """Number of comparable runs of `dataset`. Changes only when a run finishes."""
+    with get_connection() as conn:
+        row = conn.execute(
+            f"SELECT COUNT(*) AS n FROM runs WHERE {_COMPARABLE_RUN} AND dataset = :dataset",
+            {"scoring_version": SCORING_VERSION, "dataset": dataset},
+        ).fetchone()
+    return row["n"]
+
+
 def _run_dict(row: sqlite3.Row) -> dict[str, Any]:
     """A run row as a dict, with generation_config decoded from JSON."""
     run = dict(row)
