@@ -239,6 +239,29 @@ async def _evaluate_single(
     )
 
 
+async def _evaluate_all(
+    models: list[BaseModel],
+    tasks: list[dict[str, Any]],
+    run_id: int,
+    repetitions: int,
+    sems: dict[str, asyncio.Semaphore],
+) -> None:
+    """
+    Run every model x task x repetition concurrently, limited by the per-provider semaphores.
+    If one of them raises (model and scoring errors are stored as result rows, so this means
+    something like a failed database write), the TaskGroup cancels all others: a failed run
+    must not keep calling models or storing results. The first error is re-raised as it is.
+    """
+    try:
+        async with asyncio.TaskGroup() as group:
+            for model in models:
+                for task in tasks:
+                    for rep in range(repetitions):
+                        group.create_task(_evaluate_single(model, task, run_id, rep, sems))
+    except ExceptionGroup as errors:
+        raise errors.exceptions[0] from errors
+
+
 async def _warm_up(models: list[BaseModel], include_judge: bool) -> None:
     """
     Load the first local model and the judge before the run, so the first calls are not
@@ -381,15 +404,7 @@ async def run_evaluation(
     try:
         if warm_up:
             await _warm_up(models, include_judge=uses_judge)
-        # Built after the warm-up: a run cancelled during it must not leave unawaited coroutines.
-        # asyncio.gather runs them under the per-provider semaphores.
-        coros = [
-            _evaluate_single(model, task, run_id, rep, sems)
-            for model in models
-            for task in tasks
-            for rep in range(repetitions)
-        ]
-        await asyncio.gather(*coros)
+        await _evaluate_all(models, tasks, run_id, repetitions, sems)
         finish_run(run_id, "completed")
         log.info("Run #%d completed.", run_id)
     except Exception as exc:

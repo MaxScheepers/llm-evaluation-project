@@ -445,3 +445,31 @@ def test_bank_classification_references_are_listed_queues():
     for task in tasks:
         assert task["scoring_method"] == "label_match"
         assert task["reference_answer"] in task["prompt"]
+
+
+def test_an_unexpected_error_cancels_the_other_evaluations(monkeypatch, tracker):
+    stored = []
+
+    def insert(**kw):
+        if kw["model_id"] == "broken":
+            raise RuntimeError("database is locked")
+        stored.append(kw)
+
+    async def fake_score(**kw):
+        return ScoredAnswer(5.0)
+
+    monkeypatch.setattr(evaluator, "insert_result", insert)
+    monkeypatch.setattr(evaluator, "score_detailed", fake_score)
+
+    async def go():
+        sems = {"groq": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
+        models = [FakeModel("broken", "groq", tracker), FakeModel("o", "ollama", tracker)]
+        with pytest.raises(RuntimeError, match="database is locked"):
+            await evaluator._evaluate_all(models, [TASK], 1, 5, sems)
+        calls_at_failure = dict(tracker["calls"])
+        await asyncio.sleep(0.1)  # enough for the remaining calls, had they survived
+        assert tracker["calls"] == calls_at_failure
+
+    asyncio.run(go())
+    assert len(stored) < 5
+
