@@ -425,3 +425,14 @@ def test_judge_prompt_hash_follows_the_prompt_text():
 
 def test_judge_prompt_caps_correctness_for_forbidden_behaviour():
     assert "caps correctness at 2" in scoring._JUDGE_PROMPT
+
+
+def test_judge_prompt_has_a_faithfulness_rule_for_summaries():
+    prompt = scoring._JUDGE_PROMPT.lower()
+    assert "summar" in prompt and "faithful" in prompt and "source text" in prompt
+    assert "negation" in prompt
+
+
+def test_scoring_version_counts_summaries_moving_to_the_judge():
+    assert scoring.SCORING_VERSION >= 4
+    assert "embedding_similarity" in scoring.SCORING_METHODS  # kept for custom datasets

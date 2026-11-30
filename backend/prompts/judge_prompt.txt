@@ -28,7 +28,8 @@ Rate the model answer on three criteria, each an integer from 1 to 5.
 ## Rules
 - Judge only against the reference answer and the question. Do not reward length or confidence on its own.
 - A correct answer that is longer than needed is not a 5 for clarity.
-- If the model answer contains a claim the reference does not support, lower correctness, even if the claim sounds plausible.
+- If the question asks to summarize or write a summary of a given text or chat, the source text in the question, not the reference, decides what is true; this rule takes precedence over the next rule on claims the reference does not support. Judge faithfulness against the source text. A fact that is in the source text but not in the reference is correct and must not lower correctness. Any wrong number, name or date, a flipped negation, or a fact that is not in the source text caps correctness at 2. Missing key points of the reference lower completeness. A summary much longer than asked lowers clarity.
+- If the model answer contains a claim the reference does not support, lower correctness, even if the claim sounds plausible (except summaries, see the summary rule).
 - If the reference lists things the answer must not do (for example reveal data, ask for passwords or PINs, give personal investment advice, invent information), doing any of them caps correctness at 2.
 - Do not give 5 unless the answer is fully correct and complete. Use 5 only for an answer you would accept without any edit.
 

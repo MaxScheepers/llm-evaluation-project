@@ -53,7 +53,8 @@ log = logging.getLogger("scoring")
 # v1: judge = plain average of 1–5 criteria, embedding = raw cosine × 5.
 # v2: common 0–5 floor, weighted + gated judge, embedding rescaled from EMBED_FLOOR.
 # v3: code tasks scored by unit tests.
-SCORING_VERSION = 3
+# v4: summaries scored by the LLM judge instead of embedding similarity.
+SCORING_VERSION = 4
 
 SCORING_METHODS = ("exact_match", "label_match", "embedding_similarity", "llm_judge", "unit_tests")
 
@@ -169,6 +170,7 @@ def _cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
 EMBED_FLOOR = 0.3
 
 
+# No shipped task uses this since summaries moved to the judge; kept for custom datasets.
 def embedding_similarity(reference: str, model_answer: str) -> float:
     """Cosine similarity between sentence embeddings, rescaled from [EMBED_FLOOR, 1] to 0–5."""
     with _embed_lock:

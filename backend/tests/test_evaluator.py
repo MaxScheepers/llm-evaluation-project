@@ -430,6 +430,14 @@ def test_shipped_datasets_are_valid():
     assert all(datasets[name] for name in datasets)
 
 
+def test_shipped_summaries_are_scored_by_the_judge():
+    """Embedding similarity misses wrong numbers, names and negations: summaries go to the judge."""
+    datasets = evaluator.load_datasets()
+    summaries = [t for tasks in datasets.values() for t in tasks if t["category"] == "summarization"]
+    assert summaries
+    assert all(t["scoring_method"] == "llm_judge" for t in summaries)
+
+
 def test_bank_classification_references_are_listed_queues():
     """A label_match intent task must name a queue that its own prompt offers."""
     tasks = [t for t in evaluator.load_datasets()["bank_support"] if t["category"] == "intent_classification"]

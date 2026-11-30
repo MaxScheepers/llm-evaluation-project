@@ -284,69 +284,69 @@
     "category": "summarization",
     "prompt": "Summarize the following text in one sentence: The Internet of Things (IoT) refers to the network of physical devices, vehicles, appliances, and other objects embedded with sensors, software, and connectivity that enables them to collect and exchange data. These connected devices range from simple household items like smart thermostats to complex industrial machinery. By collecting and sharing data, IoT devices enable automation, remote monitoring, and data-driven decision-making across many sectors including healthcare, agriculture, transportation, and manufacturing.",
     "reference_answer": "The Internet of Things connects physical devices with sensors and software to collect and share data, enabling automation and data-driven decisions across industries.",
-    "scoring_method": "embedding_similarity"
+    "scoring_method": "llm_judge"
   },
   {
     "id": "summary_002",
     "category": "summarization",
     "prompt": "Summarize the following text in one sentence: Photosynthesis is the process by which green plants, algae, and some bacteria convert light energy, usually from the sun, into chemical energy stored as glucose. This process occurs primarily in the chloroplasts of plant cells and requires carbon dioxide from the air and water from the soil. Oxygen is released as a byproduct, making photosynthesis fundamental to life on Earth by producing the oxygen in our atmosphere and forming the base of most food chains.",
     "reference_answer": "Photosynthesis is the process by which plants convert sunlight, carbon dioxide, and water into glucose and oxygen, sustaining life on Earth.",
-    "scoring_method": "embedding_similarity"
+    "scoring_method": "llm_judge"
   },
   {
     "id": "summary_003",
     "category": "summarization",
     "prompt": "Summarize the following text in one sentence: Machine learning is a subfield of artificial intelligence that enables computers to learn from data and improve their performance on tasks without being explicitly programmed. Instead of following rigid rules, machine learning systems identify patterns in large datasets and use those patterns to make predictions or decisions. The three main types are supervised learning, unsupervised learning, and reinforcement learning, each suited to different kinds of problems.",
     "reference_answer": "Machine learning is an AI technique that allows computers to learn patterns from data and make predictions without explicit programming.",
-    "scoring_method": "embedding_similarity"
+    "scoring_method": "llm_judge"
   },
   {
     "id": "summary_004",
     "category": "summarization",
     "prompt": "Summarize the following text in one sentence: The Renaissance was a cultural and intellectual movement that began in Italy during the 14th century and spread throughout Europe over the following two centuries. It was characterized by renewed interest in classical Greek and Roman art, literature, and philosophy, and led to major advances in painting, sculpture, architecture, music, mathematics, and science. Key figures of the Renaissance include Leonardo da Vinci, Michelangelo, Galileo Galilei, and Nicolaus Copernicus.",
-    "reference_answer": "The Renaissance was a 14th–16th century European cultural movement that revived classical learning and produced major advances in art, science, and philosophy.",
-    "scoring_method": "embedding_similarity"
+    "reference_answer": "The Renaissance was a 14th–16th century European cultural movement that revived classical art, literature, and philosophy and produced major advances in art and science.",
+    "scoring_method": "llm_judge"
   },
   {
     "id": "summary_005",
     "category": "summarization",
     "prompt": "Summarize the following text in one sentence: Blockchain is a distributed ledger technology that stores data in linked blocks, each containing a cryptographic hash of the previous block, transaction data, and a timestamp. Once recorded, the data in a block cannot be altered retroactively without altering all subsequent blocks, which requires consensus from the network. This design makes blockchain resistant to data modification and fraud, and it underpins cryptocurrencies like Bitcoin as well as supply chain management, voting systems, and smart contracts.",
     "reference_answer": "Blockchain is a tamper-resistant distributed ledger that stores data in cryptographically linked blocks, underpinning cryptocurrencies and other trust-dependent applications.",
-    "scoring_method": "embedding_similarity"
+    "scoring_method": "llm_judge"
   },
   {
     "id": "summary_006",
     "category": "summarization",
     "prompt": "Summarize the following text in one sentence: Climate change refers to long-term shifts in global temperatures and weather patterns, primarily driven since the mid-20th century by human activities such as burning fossil fuels, deforestation, and industrial processes that release greenhouse gases including carbon dioxide and methane into the atmosphere. These gases trap heat from the sun, causing the planet to warm—a phenomenon known as the greenhouse effect. Consequences include rising sea levels, more frequent and severe weather events, shifting ecosystems, and threats to food and water security worldwide.",
     "reference_answer": "Climate change is the long-term warming of Earth caused mainly by human-produced greenhouse gas emissions, leading to rising seas, extreme weather, and ecosystem disruption.",
-    "scoring_method": "embedding_similarity"
+    "scoring_method": "llm_judge"
   },
   {
     "id": "summary_007",
     "category": "summarization",
     "prompt": "Summarize the following text in one sentence: Antibiotics are medicines used to treat bacterial infections by either killing bacteria or inhibiting their growth. They were first discovered in 1928 when Alexander Fleming observed that the mold Penicillium notatum killed surrounding bacteria. Since then, hundreds of antibiotics have been developed, saving millions of lives. However, overuse and misuse of antibiotics have led to antibiotic resistance, where bacteria evolve mechanisms to survive antibiotic treatment, making infections harder to treat and posing a major global health threat.",
-    "reference_answer": "Antibiotics treat bacterial infections and have saved millions of lives since penicillin's discovery, but overuse has fueled dangerous antibiotic resistance.",
-    "scoring_method": "embedding_similarity"
+    "reference_answer": "Antibiotics treat bacterial infections and have saved millions of lives since their discovery in 1928, but overuse has fueled dangerous antibiotic resistance.",
+    "scoring_method": "llm_judge"
   },
   {
     "id": "summary_008",
     "category": "summarization",
     "prompt": "Summarize the following text in one sentence: Quantum computing is an emerging technology that uses the principles of quantum mechanics—specifically superposition and entanglement—to process information in fundamentally different ways from classical computers. While a classical bit can only be 0 or 1, a quantum bit (qubit) can exist in multiple states simultaneously, allowing quantum computers to perform certain calculations exponentially faster than their classical counterparts. Potential applications include drug discovery, optimization problems, cryptography, and materials science, though practical large-scale quantum computers remain a significant engineering challenge.",
     "reference_answer": "Quantum computing uses quantum mechanical properties like superposition and entanglement to process information exponentially faster than classical computers for select problems.",
-    "scoring_method": "embedding_similarity"
+    "scoring_method": "llm_judge"
   },
   {
     "id": "summary_009",
     "category": "summarization",
     "prompt": "Summarize the following text in one sentence: The human genome is the complete set of DNA in a human cell, comprising approximately 3 billion base pairs organized into 23 pairs of chromosomes. Genes are specific sequences of DNA that encode instructions for making proteins, which perform most of the work in cells. The Human Genome Project, completed in 2003, was an international scientific effort that sequenced the entire human genome for the first time, revealing that humans have approximately 20,000–25,000 protein-coding genes and opening new frontiers in medicine, genetics, and biology.",
     "reference_answer": "The Human Genome Project completed in 2003 sequenced humanity's 3-billion base-pair DNA blueprint, identifying roughly 20,000–25,000 genes and transforming medicine.",
-    "scoring_method": "embedding_similarity"
+    "scoring_method": "llm_judge"
   },
   {
     "id": "summary_010",
     "category": "summarization",
     "prompt": "Summarize the following text in one sentence: Neural networks are a class of machine learning models loosely inspired by the structure of biological brains, consisting of layers of interconnected nodes (neurons) that process and transform input data. During training, the connections between neurons are adjusted based on the difference between the network's predictions and the correct answers, a process called backpropagation. Deep neural networks with many layers—known as deep learning—have achieved remarkable performance in image recognition, natural language processing, speech recognition, and many other domains.",
     "reference_answer": "Neural networks are layered machine learning models trained via backpropagation that power deep learning breakthroughs in vision, language, and speech.",
-    "scoring_method": "embedding_similarity"
+    "scoring_method": "llm_judge"
   }
 ]
