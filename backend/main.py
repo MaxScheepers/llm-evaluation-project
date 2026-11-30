@@ -96,9 +96,13 @@ async def _run_evaluation_bg(config: RunConfig) -> None:
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
+# The reading routes are plain functions on purpose: FastAPI runs them in a thread pool,
+# so their file and database access does not block the event loop of a running
+# evaluation (which would also inflate the measured latencies). Routes that touch the
+# evaluation task must stay async, because asyncio tasks belong to the event loop.
 
 @app.get("/models", response_model=list[dict[str, Any]])
-async def list_models() -> list[dict[str, Any]]:
+def list_models() -> list[dict[str, Any]]:
     return db.get_all_models()
 
 
@@ -116,7 +120,7 @@ def _resolve_scope(scope: db.Scope, run: int | None) -> db.Scope:
 
 
 @app.get("/datasets", response_model=list[dict[str, Any]])
-async def list_datasets() -> list[dict[str, Any]]:
+def list_datasets() -> list[dict[str, Any]]:
     result = []
     for name, tasks in load_datasets().items():
         categories: dict[str, int] = {}
@@ -127,7 +131,7 @@ async def list_datasets() -> list[dict[str, Any]]:
 
 
 @app.get("/tasks", response_model=list[dict[str, Any]])
-async def list_tasks(dataset: str | None = None) -> list[dict[str, Any]]:
+def list_tasks(dataset: str | None = None) -> list[dict[str, Any]]:
     """Tasks from the dataset files, with the average score over all valid results."""
     if dataset is None:
         tasks = [t for ts in load_datasets().values() for t in ts]
@@ -157,7 +161,7 @@ async def trigger_run(config: RunConfig) -> dict[str, str]:
 
 
 @app.get("/run/plan", response_model=dict[str, Any])
-async def get_run_plan(
+def get_run_plan(
     dataset: str = Query(min_length=1),
     repetitions: int = Query(default=1, ge=1, le=5),
     tasks_per_category: int = Query(default=3, ge=1, le=10),
@@ -189,7 +193,7 @@ async def reset_results() -> dict[str, str]:
 
 
 @app.get("/results", response_model=list[dict[str, Any]])
-async def get_leaderboard(
+def get_leaderboard(
     dataset: str | None = None,
     scope: Literal["all", "last"] = "all",
     run: int | None = Query(default=None, ge=1),
@@ -208,7 +212,7 @@ async def get_leaderboard(
 
 
 @app.get("/results/{model_id:path}", response_model=dict[str, Any])
-async def get_model_results(
+def get_model_results(
     model_id: str,
     dataset: str | None = None,
     scope: Literal["all", "last"] = "all",
@@ -225,12 +229,12 @@ async def get_model_results(
 
 
 @app.get("/runs", response_model=list[dict[str, Any]])
-async def list_runs() -> list[dict[str, Any]]:
+def list_runs() -> list[dict[str, Any]]:
     return db.list_runs()
 
 
 @app.get("/runs/{run_id}", response_model=dict[str, Any])
-async def get_run(run_id: int) -> dict[str, Any]:
+def get_run(run_id: int) -> dict[str, Any]:
     """One run with all its results: answers, scores, judge verdicts. Nothing aggregated."""
     run = db.get_run(run_id)
     if run is None:
