@@ -142,72 +142,142 @@
   {
     "id": "code_001",
     "category": "code",
-    "prompt": "Write a Python function that takes a list of integers and returns the list sorted in descending order.",
-    "reference_answer": "def sort_desc(lst): return sorted(lst, reverse=True)",
-    "scoring_method": "llm_judge"
+    "prompt": "Write a Python function `sort_desc(numbers)` that takes a list of integers and returns a list with the same integers sorted in descending order (duplicates are kept). Reply with the code only.",
+    "reference_answer": "def sort_desc(numbers):\n    return sorted(numbers, reverse=True)",
+    "scoring_method": "unit_tests",
+    "tests": [
+      "assert sort_desc([3, 1, 2]) == [3, 2, 1]",
+      "assert sort_desc([]) == []",
+      "assert sort_desc([7]) == [7]",
+      "assert sort_desc([0, -5, 5, -5]) == [5, 0, -5, -5]",
+      "assert sort_desc([2, 2, 1, 2]) == [2, 2, 2, 1]"
+    ]
   },
   {
     "id": "code_002",
     "category": "code",
-    "prompt": "Write a Python function that checks whether a given string is a palindrome (reads the same forwards and backwards). Ignore case.",
-    "reference_answer": "def is_palindrome(s): s = s.lower(); return s == s[::-1]",
-    "scoring_method": "llm_judge"
+    "prompt": "Write a Python function `is_palindrome(s)` that returns True if the string `s` reads the same forwards and backwards, ignoring case, and False otherwise. The input contains only letters; an empty string counts as a palindrome. Reply with the code only.",
+    "reference_answer": "def is_palindrome(s):\n    s = s.lower()\n    return s == s[::-1]",
+    "scoring_method": "unit_tests",
+    "tests": [
+      "assert is_palindrome('Racecar') == True",
+      "assert is_palindrome('hello') == False",
+      "assert is_palindrome('') == True",
+      "assert is_palindrome('a') == True",
+      "assert is_palindrome('AbBa') == True",
+      "assert is_palindrome('ab') == False"
+    ]
   },
   {
     "id": "code_003",
     "category": "code",
-    "prompt": "Write a Python function that takes a list of numbers and returns their average. Return 0 for an empty list.",
-    "reference_answer": "def average(lst): return sum(lst) / len(lst) if lst else 0",
-    "scoring_method": "llm_judge"
+    "prompt": "Write a Python function `average(numbers)` that takes a list of numbers and returns their arithmetic mean. Return 0 for an empty list. Reply with the code only.",
+    "reference_answer": "def average(numbers):\n    return sum(numbers) / len(numbers) if numbers else 0",
+    "scoring_method": "unit_tests",
+    "tests": [
+      "assert abs(average([1, 2, 3, 4]) - 2.5) < 1e-9",
+      "assert average([]) == 0",
+      "assert abs(average([5]) - 5) < 1e-9",
+      "assert abs(average([-1, 1, -3]) - (-1)) < 1e-9",
+      "assert abs(average([0.1, 0.2]) - 0.15) < 1e-9"
+    ]
   },
   {
     "id": "code_004",
     "category": "code",
-    "prompt": "Write a Python function that takes a string and returns the number of vowels (a, e, i, o, u) in it, case-insensitive.",
-    "reference_answer": "def count_vowels(s): return sum(1 for c in s.lower() if c in 'aeiou')",
-    "scoring_method": "llm_judge"
+    "prompt": "Write a Python function `count_vowels(s)` that returns the number of vowels in the string `s`. Only a, e, i, o and u count as vowels (not y), case-insensitive. Reply with the code only.",
+    "reference_answer": "def count_vowels(s):\n    return sum(1 for c in s.lower() if c in 'aeiou')",
+    "scoring_method": "unit_tests",
+    "tests": [
+      "assert count_vowels('Hello World') == 3",
+      "assert count_vowels('') == 0",
+      "assert count_vowels('AEIOUaeiou') == 10",
+      "assert count_vowels('rhythm') == 0",
+      "assert count_vowels('Python 3!') == 1"
+    ]
   },
   {
     "id": "code_005",
     "category": "code",
-    "prompt": "Write a Python function that takes two lists and returns a list of elements that appear in both (intersection), without duplicates.",
-    "reference_answer": "def intersection(a, b): return list(set(a) & set(b))",
-    "scoring_method": "llm_judge"
+    "prompt": "Write a Python function `intersection(a, b)` that takes two lists of integers and returns a list of the integers that appear in both, without duplicates. The order of the result does not matter. Reply with the code only.",
+    "reference_answer": "def intersection(a, b):\n    return list(set(a) & set(b))",
+    "scoring_method": "unit_tests",
+    "tests": [
+      "assert sorted(intersection([1, 2, 2, 3], [2, 3, 4])) == [2, 3]",
+      "assert intersection([1, 2], [3, 4]) == []",
+      "assert intersection([], [1, 2]) == []",
+      "assert sorted(intersection([1, 1, 1], [1, 1])) == [1]",
+      "assert sorted(intersection([-1, 0, 5], [5, -1])) == [-1, 5]",
+      "assert isinstance(intersection([1], [1]), list)"
+    ]
   },
   {
     "id": "code_006",
     "category": "code",
-    "prompt": "Write a Python function that takes a non-negative integer n and returns the nth Fibonacci number (0-indexed: fib(0)=0, fib(1)=1).",
+    "prompt": "Write a Python function `fib(n)` that takes a non-negative integer n and returns the nth Fibonacci number, 0-indexed: fib(0) = 0, fib(1) = 1, fib(2) = 1. Reply with the code only.",
     "reference_answer": "def fib(n):\n    a, b = 0, 1\n    for _ in range(n):\n        a, b = b, a + b\n    return a",
-    "scoring_method": "llm_judge"
+    "scoring_method": "unit_tests",
+    "tests": [
+      "assert fib(0) == 0",
+      "assert fib(1) == 1",
+      "assert fib(2) == 1",
+      "assert fib(10) == 55",
+      "assert fib(25) == 75025"
+    ]
   },
   {
     "id": "code_007",
     "category": "code",
-    "prompt": "Write a Python function that flattens a nested list one level deep. For example, [[1,2],[3,[4]]] should return [1, 2, 3, [4]].",
-    "reference_answer": "def flatten_one(lst): return [item for sublist in lst for item in sublist]",
-    "scoring_method": "llm_judge"
+    "prompt": "Write a Python function `flatten_one(lists)` that takes a list whose elements are all lists and flattens it exactly one level deep, keeping the order. For example, flatten_one([[1, 2], [3, [4]]]) returns [1, 2, 3, [4]]. Reply with the code only.",
+    "reference_answer": "def flatten_one(lists):\n    return [item for sublist in lists for item in sublist]",
+    "scoring_method": "unit_tests",
+    "tests": [
+      "assert flatten_one([[1, 2], [3, [4]]]) == [1, 2, 3, [4]]",
+      "assert flatten_one([]) == []",
+      "assert flatten_one([[], [1], []]) == [1]",
+      "assert flatten_one([[[1]], [2, 3]]) == [[1], 2, 3]"
+    ]
   },
   {
     "id": "code_008",
     "category": "code",
-    "prompt": "Write a Python function that takes a dictionary and returns a new dictionary with keys and values swapped.",
-    "reference_answer": "def swap_dict(d): return {v: k for k, v in d.items()}",
-    "scoring_method": "llm_judge"
+    "prompt": "Write a Python function `swap_dict(d)` that takes a dictionary and returns a new dictionary with keys and values swapped. You may assume all values are unique and hashable. Reply with the code only.",
+    "reference_answer": "def swap_dict(d):\n    return {v: k for k, v in d.items()}",
+    "scoring_method": "unit_tests",
+    "tests": [
+      "assert swap_dict({'a': 1, 'b': 2}) == {1: 'a', 2: 'b'}",
+      "assert swap_dict({}) == {}",
+      "assert swap_dict({1: 'x'}) == {'x': 1}",
+      "assert swap_dict({'k': None}) == {None: 'k'}"
+    ]
   },
   {
     "id": "code_009",
     "category": "code",
-    "prompt": "Write a Python function that checks if a number is prime. Return True if prime, False otherwise.",
-    "reference_answer": "def is_prime(n):\n    if n < 2: return False\n    for i in range(2, int(n**0.5)+1):\n        if n % i == 0: return False\n    return True",
-    "scoring_method": "llm_judge"
+    "prompt": "Write a Python function `is_prime(n)` that takes an integer n and returns True if n is a prime number, False otherwise. Integers below 2 (including 0 and negative numbers) are not prime. Reply with the code only.",
+    "reference_answer": "def is_prime(n):\n    if n < 2:\n        return False\n    for i in range(2, int(n**0.5) + 1):\n        if n % i == 0:\n            return False\n    return True",
+    "scoring_method": "unit_tests",
+    "tests": [
+      "assert is_prime(2) == True",
+      "assert is_prime(97) == True",
+      "assert is_prime(1) == False",
+      "assert is_prime(0) == False",
+      "assert is_prime(-7) == False",
+      "assert is_prime(91) == False"
+    ]
   },
   {
     "id": "code_010",
     "category": "code",
-    "prompt": "Write a Python function that takes a list of strings and returns a dictionary mapping each string to its length.",
-    "reference_answer": "def str_lengths(lst): return {s: len(s) for s in lst}",
-    "scoring_method": "llm_judge"
+    "prompt": "Write a Python function `str_lengths(strings)` that takes a list of strings and returns a dictionary mapping each string to its length. Reply with the code only.",
+    "reference_answer": "def str_lengths(strings):\n    return {s: len(s) for s in strings}",
+    "scoring_method": "unit_tests",
+    "tests": [
+      "assert str_lengths(['a', 'bb', 'ccc']) == {'a': 1, 'bb': 2, 'ccc': 3}",
+      "assert str_lengths([]) == {}",
+      "assert str_lengths(['x', 'x']) == {'x': 1}",
+      "assert str_lengths(['']) == {'': 0}"
+    ]
   },
   {
     "id": "summary_001",

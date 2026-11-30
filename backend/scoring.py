@@ -7,6 +7,18 @@ Every method returns a score on the same 0–5 scale, where 0 means "wrong" and 
   - embedding_similarity: cosine similarity via sentence-transformers, rescaled → 0–5
   - llm_judge:            local Ollama LLM rates correctness/completeness/clarity (1–5 each);
                           weighted, gated on correctness and rescaled → 0–5
+  - unit_tests:           run the model's code against the task's asserts (pass@1, like
+                          HumanEval) → passed / total × 5
+
+Security note on unit_tests: the model's code runs in a separate Python process
+(isolated mode -I, empty environment, fresh temp directory as cwd, no stdin, hard timeout,
+capped output). That protects against accidents such as infinite loops, crashes, huge
+output or stray files in the working directory. It is NOT a sandbox: deliberately
+malicious code can still read and write files, open network connections or fake its
+result (see _HARNESS). The tests also share one namespace with the model's code, so
+adversarial code can game the asserts (objects whose __eq__ is always True, overriding
+builtins such as abs or sorted). Acceptable for a local prototype that only runs answers of
+models we chose ourselves; do not use it for untrusted input.
 """
 
 import json
@@ -15,6 +27,11 @@ import os
 import re
 import asyncio
 import hashlib
+import secrets
+import shutil
+import signal
+import sys
+import tempfile
 import threading
 from dataclasses import dataclass
 from functools import lru_cache
@@ -35,9 +52,10 @@ log = logging.getLogger("scoring")
 # stay recognisable. Bump it whenever a formula below changes.
 # v1: judge = plain average of 1–5 criteria, embedding = raw cosine × 5.
 # v2: common 0–5 floor, weighted + gated judge, embedding rescaled from EMBED_FLOOR.
-SCORING_VERSION = 2
+# v3: code tasks scored by unit tests.
+SCORING_VERSION = 3
 
-SCORING_METHODS = ("exact_match", "label_match", "embedding_similarity", "llm_judge")
+SCORING_METHODS = ("exact_match", "label_match", "embedding_similarity", "llm_judge", "unit_tests")
 
 
 class JudgeError(Exception):
@@ -61,10 +79,20 @@ class JudgeResult:
 
 
 @dataclass
+class UnitTestOutcome:
+    """Outcome of one unit_tests scoring: how many asserts passed and a short summary."""
+    passed: int
+    total: int
+    summary: str  # e.g. "3/4 tests passed; failed: assert average([]) == 0 (ZeroDivisionError: ...)"
+
+
+@dataclass
 class ScoredAnswer:
-    """A score plus, for llm_judge only, the judge's details."""
+    """A score plus the details of the method: the judge's verdict (llm_judge) or the
+    test outcome (unit_tests)."""
     score: float
     judge: JudgeResult | None = None
+    tests: UnitTestOutcome | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -285,6 +313,280 @@ async def llm_judge(question: str, reference: str, model_answer: str) -> float:
 
 
 # ---------------------------------------------------------------------------
+# Unit tests (code tasks)
+# ---------------------------------------------------------------------------
+
+# Wall-clock limit for one answer: loading the code plus all its tests. A loop that never
+# ends must not stall the run.
+UNIT_TEST_TIMEOUT_S = 5.0
+# Bytes of stdout / stderr kept from the child. The model's code may print a lot; the
+# result line is the last one, so the tail is kept.
+UNIT_TEST_OUTPUT_LIMIT = 64 * 1024
+# Max trailing lines dropped while looking for parsable code in an unfenced answer. Each
+# try is a full parse (well under a millisecond for answer-sized code, and it runs in a
+# worker thread), so the limit only matters for pathological answers.
+_MAX_PROSE_TRIM = 300
+# Max characters of a test or an error message in the summary.
+_SUMMARY_ITEM_CHARS = 200
+
+# Runs inside the child process. It reads the nonce from stdin before the model's code
+# runs, so the code cannot see it in argv, the environment or the files. The result
+# line carries the nonce; a line the model's code prints itself is ignored because it
+# lacks it. Prototype-level only: code that inspects the harness's frames or memory
+# (sys._getframe, gc) can still find the nonce.
+_HARNESS = r'''
+import json, sys
+
+def _main():
+    nonce = sys.stdin.readline().strip()
+    # Bound before the model's code runs, so patching json or sys later does not
+    # change how the result is written.
+    real_stdout, dumps = sys.stdout, json.dumps
+
+    class _Discard:
+        """Prints of the model's code go nowhere: only the result line reaches stdout."""
+        def write(self, text):
+            return len(text)
+        def flush(self):
+            pass
+
+    def emit(payload):
+        real_stdout.write("\n" + nonce + " " + dumps(payload) + "\n")
+        real_stdout.flush()
+
+    def describe(exc):
+        # Clipped, so a huge exception message cannot push the result line past the
+        # parent's output limit.
+        try:
+            text = str(exc)[:500]
+        except BaseException:  # a broken __str__ of the model's own exception class
+            text = "<unprintable>"
+        return type(exc).__name__ + (": " + text if text else "")
+
+    with open("answer.py", encoding="utf-8") as f:
+        source = f.read()
+    with open("tests.json", encoding="utf-8") as f:
+        tests = json.load(f)
+
+    # Not "__main__": a demo under `if __name__ == "__main__":` (often with input()) must not run.
+    namespace = {"__name__": "answer"}
+    sys.stdout = _Discard()
+    try:
+        exec(compile(source, "answer.py", "exec"), namespace)
+    except BaseException as exc:  # also SystemExit / KeyboardInterrupt raised by the code
+        sys.stdout = real_stdout
+        emit({"load_error": describe(exc)})
+        return
+
+    results = []
+    for test in tests:
+        try:
+            exec(compile(test, "test", "exec"), namespace)
+            results.append({"ok": True})
+        except BaseException as exc:
+            results.append({"ok": False, "error": describe(exc)})
+    sys.stdout = real_stdout
+    emit({"results": results})
+
+_main()
+'''
+
+
+_CODE_START = re.compile(r"^(def |class |import |from |@|#|async def )")
+
+
+def _compiles(source: str) -> bool:
+    """True if the source parses. compile() only parses: nothing of the answer runs here."""
+    try:
+        compile(source, "answer.py", "exec")
+    except (SyntaxError, ValueError, OverflowError, MemoryError, RecursionError):
+        # Deeply nested or huge input can exhaust the parser: count it as "does not parse"
+        # (the child then reports the load error and the answer scores 0).
+        return False
+    return True
+
+
+def _strip_prose(text: str) -> str:
+    """
+    Unfenced answer: use it as is if it parses. Otherwise drop leading lines up to the
+    first one that looks like code ("Here is the function:") and trailing lines until the
+    rest parses ("It runs in O(n)."). If nothing parses, the loader reports the error.
+    """
+    if _compiles(text):
+        return text
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if _CODE_START.match(line)), 0)
+    lines = lines[start:]
+    for end in range(len(lines), max(0, len(lines) - _MAX_PROSE_TRIM), -1):
+        candidate = "\n".join(lines[:end])
+        if _compiles(candidate):
+            return candidate
+    return "\n".join(lines)
+
+
+def extract_code(model_answer: str) -> str:
+    """
+    The code part of an answer: the first ```python (or plain ```) fenced block, else the
+    whole answer with surrounding prose stripped (see _strip_prose).
+    """
+    fence = r"```[ \t]*(?:python3|python|py)?[ \t]*\n"
+    fenced = re.search(fence + r"(.*?)```", model_answer, re.DOTALL | re.IGNORECASE)
+    if fenced:
+        return fenced.group(1).strip("\n")
+    # An opening fence without a closing one (answer cut off): take the rest.
+    opened = re.search(fence + r"(.*)", model_answer, re.DOTALL | re.IGNORECASE)
+    if opened:
+        return opened.group(1).strip("\n")
+    return _strip_prose(model_answer.strip("\n"))
+
+
+async def _read_tail(stream: asyncio.StreamReader, limit: int, until: bytes | None = None) -> bytes:
+    """
+    Read a stream to its end but keep only the last `limit` bytes. Reading to the end
+    matters: a child blocked on a full pipe would look like a timeout. With `until`, stop
+    early once a complete line starting with it has arrived (the harness's result line):
+    a process the model's code started may keep the pipe open long after that.
+    """
+    kept = b""
+    while chunk := await stream.read(65536):
+        kept = (kept + chunk)[-limit:]
+        if until is not None:
+            at = kept.rfind(until)
+            # The line is complete once a newline follows the marker itself (`until` may
+            # start with one, so search behind it).
+            if at != -1 and b"\n" in kept[at + len(until):]:
+                break
+    return kept
+
+
+def _kill(proc: asyncio.subprocess.Process) -> None:
+    """Kill the child and anything it started (it runs in its own process group)."""
+    try:
+        if hasattr(os, "killpg"):
+            os.killpg(proc.pid, signal.SIGKILL)
+        elif proc.returncode is None:  # pragma: no cover - Windows
+            proc.kill()
+    except (ProcessLookupError, PermissionError):
+        pass  # already gone
+
+
+def _parse_result_line(stdout: str, nonce: str) -> dict[str, Any] | None:
+    """The last line that starts with this run's nonce, decoded; None if there is none."""
+    for line in reversed(stdout.splitlines()):
+        if line.startswith(nonce + " "):
+            try:
+                payload = json.loads(line[len(nonce) + 1:])
+            except ValueError:
+                return None
+            return payload if isinstance(payload, dict) else None
+    return None
+
+
+def _clip(text: str) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= _SUMMARY_ITEM_CHARS else text[: _SUMMARY_ITEM_CHARS - 1] + "…"
+
+
+def _summarise(tests: list[str], results: list[dict[str, Any]]) -> UnitTestOutcome:
+    """Count passed tests and name the failed ones with their error."""
+    passed = sum(1 for r in results if r.get("ok") is True)
+    failed = [
+        f"{_clip(test)} ({_clip(str(r.get('error', 'failed')))})"
+        for test, r in zip(tests, results)
+        if r.get("ok") is not True
+    ]
+    summary = f"{passed}/{len(tests)} tests passed"
+    if failed:
+        summary += "; failed: " + "; ".join(failed)
+    return UnitTestOutcome(passed=passed, total=len(tests), summary=summary)
+
+
+async def run_unit_tests(model_answer: str, tests: list[str]) -> UnitTestOutcome:
+    """
+    Run the code in the answer against the asserts in `tests`, each on its own, in a fresh
+    Python process (see the security note at the top). A failing assert costs that test
+    only; code that does not load, a timeout or a missing result line count as 0 passed.
+    """
+    if not tests:
+        raise ValueError("unit_tests needs at least one test")
+    total = len(tests)
+    nonce = secrets.token_hex(16)
+    tmpdir = tempfile.mkdtemp(prefix="llm_eval_tests_")
+    try:
+        # Parsing a large answer can take a while: keep it off the event loop.
+        code = await asyncio.to_thread(extract_code, model_answer)
+        Path(tmpdir, "answer.py").write_text(code, encoding="utf-8")
+        Path(tmpdir, "tests.json").write_text(json.dumps(tests), encoding="utf-8")
+        script = Path(tmpdir, "harness.py")
+        script.write_text(_HARNESS, encoding="utf-8")
+
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-I", str(script),
+            cwd=tmpdir,
+            env={},  # nothing inherited: no API keys, no PYTHONPATH
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            start_new_session=True,  # own process group, so a timeout kills its children too
+        )
+        assert proc.stdin and proc.stdout and proc.stderr
+
+        async def communicate() -> tuple[bytes, bytes]:
+            out_task = asyncio.ensure_future(
+                _read_tail(proc.stdout, UNIT_TEST_OUTPUT_LIMIT, until=b"\n" + nonce.encode() + b" ")
+            )
+            err_task = asyncio.ensure_future(_read_tail(proc.stderr, UNIT_TEST_OUTPUT_LIMIT))
+            try:
+                proc.stdin.write(nonce.encode() + b"\n")
+                try:
+                    await proc.stdin.drain()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass  # the child died early; its (missing) output tells the rest
+                proc.stdin.close()
+                out = await out_task  # end of output, or the result line is complete
+                # The harness is done. A process the code started may still hold the pipes
+                # open (stderr would never end): kill whatever is left of the group.
+                _kill(proc)
+                err = await err_task
+                await proc.wait()
+                return out, err
+            finally:
+                # Timeout or cancellation: stop the readers too (no-op if they finished).
+                out_task.cancel()
+                err_task.cancel()
+
+        try:
+            stdout, stderr = await asyncio.wait_for(communicate(), timeout=UNIT_TEST_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            return UnitTestOutcome(0, total, f"0/{total} tests passed; timed out after {UNIT_TEST_TIMEOUT_S:g}s")
+        finally:
+            # Timeout, cancelled run (CancelledError) or normal end: nothing may outlive
+            # the scoring. The wait is shielded so a second cancellation cannot skip it;
+            # the CancelledError itself propagates after this block.
+            _kill(proc)
+            if proc.returncode is None:
+                await asyncio.shield(proc.wait())
+
+        payload = _parse_result_line(stdout.decode("utf-8", "replace"), nonce)
+        if payload is None:
+            tail = stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or ["no output"]
+            return UnitTestOutcome(0, total, f"0/{total} tests passed; no test result ({_clip(tail[0])})")
+        if "load_error" in payload:
+            return UnitTestOutcome(0, total, f"0/{total} tests passed; code failed to load: {_clip(str(payload['load_error']))}")
+        results = payload.get("results")
+        if not isinstance(results, list) or len(results) != total:
+            return UnitTestOutcome(0, total, f"0/{total} tests passed; malformed test result")
+        return _summarise(tests, [r if isinstance(r, dict) else {} for r in results])
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def unit_test_score(result: UnitTestOutcome) -> float:
+    """passed / total on the common 0–5 scale."""
+    return round(result.passed / result.total * 5.0, 3) if result.total else 0.0
+
+
+# ---------------------------------------------------------------------------
 # Unified dispatcher
 # ---------------------------------------------------------------------------
 
@@ -293,10 +595,12 @@ async def score_detailed(
     question: str,
     reference: str,
     model_answer: str,
+    tests: list[str] | None = None,
 ) -> ScoredAnswer:
     """
     Dispatch to the correct scoring method. The score is always a float in [0, 5].
-    For llm_judge the judge's details come along.
+    For llm_judge the judge's details come along, for unit_tests the test outcome.
+    `tests` (asserts as source lines) is needed by unit_tests only.
     """
     if method == "exact_match":
         return ScoredAnswer(exact_match(reference, model_answer))
@@ -308,10 +612,21 @@ async def score_detailed(
     elif method == "llm_judge":
         result = await judge(question, reference, model_answer)
         return ScoredAnswer(result.score, result)
+    elif method == "unit_tests":
+        if not tests:
+            raise ValueError("Scoring method 'unit_tests' needs a non-empty list of tests")
+        outcome = await run_unit_tests(model_answer, tests)
+        return ScoredAnswer(unit_test_score(outcome), tests=outcome)
     else:
         raise ValueError(f"Unknown scoring method: {method!r}")
 
 
-async def score(method: str, question: str, reference: str, model_answer: str) -> float:
+async def score(
+    method: str,
+    question: str,
+    reference: str,
+    model_answer: str,
+    tests: list[str] | None = None,
+) -> float:
     """Like score_detailed, but only the score."""
-    return (await score_detailed(method, question, reference, model_answer)).score
+    return (await score_detailed(method, question, reference, model_answer, tests)).score

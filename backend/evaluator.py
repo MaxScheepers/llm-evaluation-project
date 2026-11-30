@@ -89,6 +89,13 @@ def load_datasets() -> dict[str, list[dict[str, Any]]]:
                 )
             if task["scoring_method"] == "label_match" and not task["reference_answer"].strip():
                 raise ValueError(f"Dataset {name!r}: label_match task {task['id']!r} has no label")
+            # Checked for every task that has the field, not only unit_tests ones: tests are
+            # stored and hashed for any task, and a malformed value would crash there.
+            if (task["scoring_method"] == "unit_tests" or "tests" in task) and not _valid_tests(task.get("tests")):
+                raise ValueError(
+                    f"Dataset {name!r}: task {task['id']!r} needs 'tests' as a non-empty "
+                    "list of assert statements (strings)"
+                )
             if task["id"] in owner:
                 raise ValueError(
                     f"Task id {task['id']!r} is in both dataset {owner[task['id']]!r} and {name!r}; "
@@ -97,6 +104,15 @@ def load_datasets() -> dict[str, list[dict[str, Any]]]:
             owner[task["id"]] = name
         datasets[name] = [{**task, "dataset": name} for task in tasks]
     return datasets
+
+
+def _valid_tests(tests: Any) -> bool:
+    """A non-empty list of non-empty strings (each one a test statement)."""
+    return (
+        isinstance(tests, list)
+        and bool(tests)
+        and all(isinstance(t, str) and t.strip() for t in tests)
+    )
 
 
 def load_tasks(dataset: str) -> list[dict[str, Any]]:
@@ -206,6 +222,10 @@ async def _evaluate_single(
     insert_result(
         **base, model_answer=response.text, correctness_score=scored.score,
         latency_ms=response.latency_ms,
+        # unit_tests: which tests failed and why (NULL when all passed). The status stays
+        # 'ok': a failed test is a valid (low) score, not a scoring error. error_message is
+        # the one free-text column for such notes; the UI shows it under the result.
+        error_message=_test_note(scored),
         judge_correctness=detail.correctness if detail else None,
         judge_completeness=detail.completeness if detail else None,
         judge_clarity=detail.clarity if detail else None,
@@ -240,12 +260,21 @@ async def _warm_up(models: list[BaseModel], include_judge: bool) -> None:
             log.info("warm-up of %s took %.1fs", name, time.perf_counter() - started)
 
 
+def _test_note(scored: ScoredAnswer) -> str | None:
+    """The unit test summary, only when a test failed: a full pass needs no note."""
+    outcome = scored.tests
+    if outcome is None or outcome.passed == outcome.total:
+        return None
+    return outcome.summary
+
+
 async def _score(task: dict[str, Any], model_answer: str) -> ScoredAnswer:
     return await score_detailed(
         method=task["scoring_method"],
         question=task["prompt"],
         reference=task["reference_answer"],
         model_answer=model_answer,
+        tests=task.get("tests"),
     )
 
 

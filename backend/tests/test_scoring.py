@@ -405,6 +405,9 @@ def test_every_scoring_method_is_dispatched():
     for method in scoring.SCORING_METHODS:
         if method in ("llm_judge", "embedding_similarity"):
             continue  # need the judge / the embedder, covered above
+        if method == "unit_tests":  # covered in depth in test_unit_tests.py
+            assert asyncio.run(scoring.score(method, "q", "x", "x = 1", ["assert x == 1"])) == 5.0
+            continue
         assert asyncio.run(scoring.score(method, "q", "x", "x")) == 5.0
 
 

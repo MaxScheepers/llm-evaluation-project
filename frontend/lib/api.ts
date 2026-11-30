@@ -149,7 +149,9 @@ export interface Task {
   category: string;
   prompt: string;
   reference_answer: string;
-  scoring_method: "exact_match" | "label_match" | "embedding_similarity" | "llm_judge";
+  scoring_method: "exact_match" | "label_match" | "embedding_similarity" | "llm_judge" | "unit_tests";
+  /** unit_tests only: the assert statements the model's code must pass. */
+  tests?: string[];
   /** Valid results over all runs and the average score; null without results. */
   n_valid: number;
   avg_score: number | null;

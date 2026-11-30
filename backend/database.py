@@ -58,7 +58,8 @@ def init_db() -> None:
                 prompt           TEXT NOT NULL,
                 reference_answer TEXT NOT NULL,
                 scoring_method   TEXT NOT NULL,  -- see scoring.SCORING_METHODS
-                dataset          TEXT NOT NULL DEFAULT 'basic'
+                dataset          TEXT NOT NULL DEFAULT 'basic',
+                tests            TEXT            -- unit_tests only: JSON list of asserts; else NULL
             );
 
             CREATE TABLE IF NOT EXISTS runs (
@@ -157,6 +158,8 @@ def _migrate(conn: sqlite3.Connection) -> None:
     task_cols = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}
     if "dataset" not in task_cols:
         conn.execute(f"ALTER TABLE tasks ADD COLUMN dataset TEXT NOT NULL DEFAULT '{DEFAULT_DATASET}'")
+    if "tests" not in task_cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN tests TEXT")
 
 
 # ---------------------------------------------------------------------------
@@ -182,31 +185,49 @@ def get_all_models() -> list[dict[str, Any]]:
 # Task helpers
 # ---------------------------------------------------------------------------
 
+def _task_tests(task: dict[str, Any]) -> list[str] | None:
+    """The task's unit tests as a list. Tasks read from the database hold them as JSON text."""
+    tests = task.get("tests")
+    if isinstance(tests, str):
+        tests = json.loads(tests)
+    if tests is not None and not (isinstance(tests, list) and all(isinstance(t, str) for t in tests)):
+        # The dataset loader rejects this already; fail clearly if a task gets here anyway.
+        raise ValueError(f"task {task.get('id')!r}: 'tests' must be a list of strings, got {tests!r}")
+    return tests or None
+
+
 def upsert_tasks(tasks: list[dict[str, Any]]) -> None:
-    rows = [{"dataset": DEFAULT_DATASET, **t} for t in tasks]
+    rows = []
+    for t in tasks:
+        tests = _task_tests(t)
+        rows.append({"dataset": DEFAULT_DATASET, **t, "tests": json.dumps(tests) if tests else None})
     with get_connection() as conn:
         conn.executemany(
-            """INSERT OR REPLACE INTO tasks (id, category, prompt, reference_answer, scoring_method, dataset)
-               VALUES (:id, :category, :prompt, :reference_answer, :scoring_method, :dataset)""",
+            """INSERT OR REPLACE INTO tasks (id, category, prompt, reference_answer, scoring_method, dataset, tests)
+               VALUES (:id, :category, :prompt, :reference_answer, :scoring_method, :dataset, :tests)""",
             rows,
         )
 
 
 def task_hash(task: dict[str, Any]) -> str:
     """
-    Fingerprint of what defines a task: prompt, reference answer and scoring method.
-    A result stores it, so a later change to the task can be detected.
+    Fingerprint of what defines a task: prompt, reference answer, scoring method and, for
+    unit_tests, the tests. A result stores it, so a later change to the task can be detected.
+    Tasks without tests hash as before the tests existed, so their old results stay valid.
     """
-    payload = json.dumps(
-        [task["prompt"], task["reference_answer"], task["scoring_method"]], ensure_ascii=False
-    )
+    parts: list[Any] = [task["prompt"], task["reference_answer"], task["scoring_method"]]
+    tests = _task_tests(task)
+    if tests:
+        parts.append(tests)
+    payload = json.dumps(parts, ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def get_all_tasks() -> list[dict[str, Any]]:
+    """All tasks, with `tests` decoded to a list (None for tasks without tests)."""
     with get_connection() as conn:
         rows = conn.execute("SELECT * FROM tasks ORDER BY category, id").fetchall()
-    return [dict(r) for r in rows]
+    return [{**dict(r), "tests": _task_tests(dict(r))} for r in rows]
 
 
 # ---------------------------------------------------------------------------
@@ -546,7 +567,7 @@ def get_model_detail(model_id: str, scope: Scope = "all", dataset: str | None = 
                        r.status, r.error_message,
                        r.judge_correctness, r.judge_completeness, r.judge_clarity,
                        r.judge_reasoning, r.judge_model, r.judge_raw,
-                       r.task_hash, t.scoring_method
+                       r.task_hash, t.scoring_method, t.tests
                 FROM results r JOIN tasks t ON t.id = r.task_id
                 WHERE r.model_id = :model_id {scope_sql}
                 ORDER BY t.category, r.task_id, r.run_id, r.run_index""",
@@ -567,6 +588,7 @@ def _with_task_changed(row: sqlite3.Row) -> dict[str, Any]:
     stored = result["task_hash"]
     result["task_changed"] = stored is not None and stored != task_hash(result)
     del result["scoring_method"]
+    del result["tests"]  # only needed for the hash; the tasks page shows them
     return result
 
 
@@ -730,7 +752,7 @@ def get_run_results(run_id: int) -> list[dict[str, Any]]:
     with get_connection() as conn:
         rows = conn.execute(
             """SELECT r.id, r.model_id, m.name AS model_name, m.type AS model_type,
-                      r.task_id, t.category, t.prompt, t.reference_answer, t.scoring_method,
+                      r.task_id, t.category, t.prompt, t.reference_answer, t.scoring_method, t.tests,
                       r.run_index, r.model_answer, r.correctness_score, r.latency_ms,
                       r.status, r.error_message,
                       r.judge_correctness, r.judge_completeness, r.judge_clarity,

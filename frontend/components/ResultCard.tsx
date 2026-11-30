@@ -69,8 +69,9 @@ export default function ResultCard({ r, showPrompt = true }: { r: ResultLike; sh
       </div>
 
       {r.error_message && (
-        <Block label="Error">
-          <pre className={`${TEXT} text-red-300`}>{r.error_message}</pre>
+        // On a valid ('ok') result the message is a note, e.g. which unit tests failed.
+        <Block label={r.status === "ok" ? "Scoring note" : "Error"}>
+          <pre className={`${TEXT} ${r.status === "ok" ? "" : "text-red-300"}`}>{r.error_message}</pre>
         </Block>
       )}
 

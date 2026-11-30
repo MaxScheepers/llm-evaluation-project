@@ -11,6 +11,7 @@ const METHOD_LABEL: Record<Task["scoring_method"], string> = {
   label_match: "label match",
   embedding_similarity: "embedding similarity",
   llm_judge: "LLM judge",
+  unit_tests: "unit tests",
 };
 
 export default function TasksPage() {
@@ -119,6 +120,12 @@ export default function TasksPage() {
                           <p className="text-xs uppercase tracking-wider text-gray-500 mb-1">Reference answer</p>
                           <pre className="whitespace-pre-wrap break-words rounded-md bg-gray-950 border border-gray-800 p-3 text-xs text-gray-300">{t.reference_answer}</pre>
                         </div>
+                        {t.tests && t.tests.length > 0 && (
+                          <div>
+                            <p className="text-xs uppercase tracking-wider text-gray-500 mb-1">Unit tests</p>
+                            <pre className="whitespace-pre-wrap break-words rounded-md bg-gray-950 border border-gray-800 p-3 text-xs text-gray-300">{t.tests.join("\n")}</pre>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   )}
