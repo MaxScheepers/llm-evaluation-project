@@ -26,6 +26,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 import database as db
+import leaderboard
 from config import DEFAULT_REPETITIONS, DEFAULT_TASKS_PER_CATEGORY, MAX_REPETITIONS, MAX_TASKS_PER_CATEGORY
 from evaluator import UnknownDatasetError, load_datasets, load_tasks, plan_run, run_evaluation, sync_tasks
 from models import build_default_models
@@ -115,7 +116,7 @@ def _require_dataset(dataset: str) -> list[dict[str, Any]]:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
-def _resolve_scope(scope: db.Scope, run: int | None) -> db.Scope:
+def _resolve_scope(scope: leaderboard.Scope, run: int | None) -> leaderboard.Scope:
     """A run id wins over the last/all scope."""
     return run if run is not None else scope
 
@@ -206,10 +207,10 @@ def get_leaderboard(
     """
     if dataset is not None:
         _require_dataset(dataset)
-        return db.get_leaderboard(_resolve_scope(scope, run), dataset)
+        return leaderboard.get_leaderboard(_resolve_scope(scope, run), dataset)
     if run is not None:
         raise HTTPException(status_code=422, detail="A single run needs a dataset (it belongs to one).")
-    return db.get_last_run_leaderboard() if scope == "last" else db.get_allrounder()
+    return leaderboard.get_last_run_leaderboard() if scope == "last" else leaderboard.get_allrounder()
 
 
 @app.get("/results/{model_id:path}", response_model=dict[str, Any])
@@ -223,7 +224,7 @@ def get_model_results(
     # percent-encoded slash (%2F) is decoded before routing, so a plain {model_id} would not match.
     if dataset is not None:
         _require_dataset(dataset)
-    detail = db.get_model_detail(model_id, _resolve_scope(scope, run), dataset)
+    detail = leaderboard.get_model_detail(model_id, _resolve_scope(scope, run), dataset)
     if not detail["category_scores"] and not detail["task_results"]:
         raise HTTPException(status_code=404, detail=f"No results found for model '{model_id}'.")
     return detail
