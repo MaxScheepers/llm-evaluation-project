@@ -1,0 +1,269 @@
+# Local setup
+
+How to run the LLM Evaluation Framework on your own machine.
+
+The stack has three parts:
+
+| Part | What it is | Where it runs | URL |
+|------|-----------|---------------|-----|
+| Frontend | Next.js app (leaderboard, runs, tasks) | Docker container | http://localhost:3000 |
+| Backend | FastAPI app and SQLite database | Docker container | http://localhost:8000 |
+| Ollama | Runs the local models and the judge model | Directly on your machine | http://localhost:11434 |
+
+Cloud models (Groq) are optional. Everything else runs locally.
+
+> **Platform:** The setup is written for macOS. The `just start` recipe uses `open -a Docker`, and the
+> container reaches Ollama through `host.docker.internal`, which Docker Desktop provides on macOS and
+> Windows. On Linux you need to adapt both.
+
+---
+
+## 1. Prerequisites
+
+| Tool | Install | Needed for |
+|------|---------|------------|
+| [Docker Desktop](https://www.docker.com/products/docker-desktop/) | Download from docker.com | Backend and frontend containers |
+| [Ollama](https://ollama.com) | `brew install ollama` | Local models and the judge |
+| [just](https://github.com/casey/just) | `brew install just` | Short commands (`just start`, ...) |
+| [Tilt](https://tilt.dev) | `brew install tilt` | Live reload, used by `just start` |
+| Python 3.11 | `brew install python@3.11` | Running the tests only |
+| Node.js 20+ | `brew install node` | Only for running the frontend outside Docker (`just frontend`) |
+
+[Homebrew](https://brew.sh) is the easiest way to install these on macOS.
+
+Local models are large (4–5 GB each) and run next to the judge model. Keep enough free disk space
+and RAM. The project was developed on a machine with 16 GB of RAM.
+
+---
+
+## 2. Clone the repository
+
+```bash
+git clone git@github.com:MaxScheepers/llm-evaluation-project.git
+cd llm-evaluation-project
+```
+
+---
+
+## 3. Configure the environment
+
+```bash
+cp .env.example .env
+```
+
+Open `.env` and set your keys:
+
+| Variable | Required | Meaning |
+|----------|----------|---------|
+| `GROQ_API_KEY` | No | Enables the Groq cloud models. Without it, they are skipped and only the local models run. Get a free key at [console.groq.com](https://console.groq.com/keys). |
+| `OLLAMA_BASE_URL` | No | Only if Ollama runs on another host or port. Inside Docker this value is ignored: `docker-compose.yml` sets `OLLAMA_BASE_URL` to `http://host.docker.internal:11434` itself, and that setting wins. To change it for the containers, edit `docker-compose.yml`. |
+| `JUDGE_MODEL` | No | The Ollama model that grades answers. Default: `qwen2.5:7b`. It must not be one of the tested models. It is not in `.env.example`: add the line `JUDGE_MODEL=...` yourself if you want another judge. |
+
+The file `.env` is listed in `.gitignore`. Never commit it.
+
+---
+
+## 4. Pull the Ollama models
+
+```bash
+ollama serve &            # skip if Ollama is already running
+
+ollama pull llama3.1:8b   # tested model
+ollama pull mistral:7b    # tested model
+ollama pull qwen2.5:7b    # judge model (not tested itself)
+```
+
+You only need to do this once. Ollama keeps the models on disk.
+
+Which models are tested:
+
+| Model | Provider | Needs |
+|-------|----------|-------|
+| `llama3.1:8b` | Ollama (local) | `ollama pull` |
+| `mistral:7b` | Ollama (local) | `ollama pull` |
+| `qwen/qwen3.8-27b` | Groq (cloud) | `GROQ_API_KEY` |
+| `allam-2-7b` | Groq (cloud) | `GROQ_API_KEY` |
+
+The model list is defined in `backend/models.py` (`build_default_models`). Groq retires models from
+time to time, so check the IDs against Groq's model list if a Groq model fails.
+
+> If an Ollama model is missing, the run does not skip it. Each task of that model is stored as an
+> error and does not count in the statistics. Pull the models first.
+
+---
+
+## 5. First build
+
+```bash
+just build
+```
+
+This is `docker compose up --build`. The first build is slow because the backend image installs
+`sentence-transformers` (with PyTorch) and downloads the `all-MiniLM-L6-v2` embedding model, which is
+used for the `embedding_similarity` scoring method. Later builds reuse Docker's cache.
+
+When both containers are up, open **http://localhost:3000**.
+
+You only need to rebuild when `backend/requirements.txt` changes (use `just build`, or `just rebuild`
+to ignore the cache).
+
+---
+
+## 6. Daily use
+
+```bash
+just start
+```
+
+This command:
+
+1. Starts Docker Desktop if it is not running (waits up to 2 minutes).
+2. Starts Ollama if it is not running.
+3. Runs `tilt up`, which starts backend and frontend and syncs code changes into the running
+   containers (live reload, no rebuild).
+
+| Address | What |
+|---------|------|
+| http://localhost:3000 | Frontend |
+| http://localhost:8000/docs | API documentation (Swagger) |
+| http://localhost:8000/health | Health check |
+| http://localhost:10350 | Tilt dashboard with logs |
+
+Stop everything with `Ctrl+C` in the terminal, then run `just stop` to remove the containers.
+
+### All `just` commands
+
+| Command | What it does |
+|---------|--------------|
+| `just start` | Starts the full stack with Tilt (default workflow) |
+| `just up` | Starts Ollama and the stack in the background, without Tilt |
+| `just stop` | Stops and removes the containers (`docker compose down`) |
+| `just build` | Builds the images and starts the stack in the foreground |
+| `just rebuild` | Builds the images without Docker's cache |
+| `just restart` | Restarts only the backend container |
+| `just logs` | Follows the backend logs |
+| `just frontend` | Runs the frontend on your machine with hot reload (`npm install` and `npm run dev`) |
+| `just ps` | Shows the running containers |
+
+Run `just` without arguments to list them.
+
+### Frontend outside Docker
+
+For active frontend work, hot reload is faster on the host than in a container:
+
+```bash
+just up         # backend (and the Docker frontend) in the background
+just frontend   # separate terminal: Next.js dev server
+```
+
+Both frontends use port 3000, so stop the Docker one first (`docker compose stop frontend`). Use
+`just up` for this workflow, not `just start`: Tilt manages the Docker frontend and would fight you.
+The frontend talks to the backend at `http://localhost:8000` (`NEXT_PUBLIC_API_URL`).
+
+---
+
+## 7. Run an evaluation
+
+1. Open http://localhost:3000 and click **Run Evaluation**.
+2. Choose a **dataset**. There is no default.
+3. Set **Repetitions** (1–5) and **Tasks per category** (1–10).
+4. Check the estimate (number of model calls and judge calls) and click **Start Run**.
+
+Notes:
+
+- A start with few repetitions and tasks is quick. Try 1 repetition and 2 tasks first.
+- All models run with temperature 0 and a fixed seed, so repetitions mostly repeat the same answer.
+  From 3 repetitions the UI shows consistency (the spread across repetitions) as a determinism
+  check. It never changes the score, which is the correctness alone.
+- With fewer tasks per category than the dataset has, each run picks the tasks that have been
+  evaluated in the fewest completed runs of that dataset, so repeated small runs rotate through it.
+- Only one run can be active at a time. You can cancel a running evaluation in the UI.
+- Results are stored in `results/eval.db` (SQLite). The folder is mounted into the container, so the
+  data survives rebuilds. The file is not tracked by git. The UI has a button to reset all results.
+
+---
+
+## 8. Task datasets
+
+Tasks live in `data/datasets/<name>.json`. The file name is the dataset name. Each run uses exactly
+one dataset. The leaderboard shows one dataset, or the **allrounder** (all datasets, equal weight each).
+
+| Dataset | Tasks | Content |
+|---------|-------|---------|
+| `basic` | 40 | General benchmark: factual, reasoning, code (checked by running unit tests), summarization |
+| `bank_support` | 20 | Support chatbot of a fictional bank: policy questions, ticket routing, safety and compliance, escalation and tone, handover summaries |
+
+A task is a JSON object:
+
+| Field | Meaning |
+|-------|---------|
+| `id` | Unique across **all** datasets |
+| `category` | Used to group tasks and to limit tasks per category |
+| `prompt` | Sent to the model unchanged |
+| `reference_answer` | What a correct answer looks like |
+| `scoring_method` | One of the five methods below |
+| `tests` | Only for `unit_tests`: a non-empty list of `assert` statements (strings) |
+
+Scoring methods (all give a score from 0 to 5):
+
+| Method | How it scores |
+|--------|---------------|
+| `exact_match` | 5 if the reference appears in the answer as whole words, else 0. Alternatives with `\|` (for example `8\|eight`). |
+| `label_match` | 5 only if the whole answer is one of the allowed labels (`\|`-separated), else 0. For classification. |
+| `embedding_similarity` | Cosine similarity between answer and reference (sentence-transformers), rescaled to 0–5. |
+| `llm_judge` | A local Ollama model rates correctness, completeness and clarity against the reference. |
+| `unit_tests` | For code tasks: the model's code runs against the task's `tests`. Score = passed asserts / total × 5. It runs in a separate Python process (isolated mode, empty environment, 5 s timeout). This limits damage from broken code but is not a full sandbox. |
+
+The backend reads the dataset files on every request and syncs them into the database at startup. If
+a file is invalid (missing key, unknown `scoring_method`, duplicate id, `label_match` without a
+label, `unit_tests` without a valid `tests` list), the backend does not start up and logs the reason. If you change a task after runs exist, the old results stay in the
+database and are marked "task changed". Reset the results for a clean start.
+
+If the judge cannot produce a valid score, the result is stored with `status='judge_error'` and
+excluded from the statistics. There is no fallback.
+
+---
+
+## 9. Run the tests
+
+The tests run on your machine, not in Docker. Use a virtual environment:
+
+```bash
+cd backend
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+`requirements-dev.txt` includes `requirements.txt`, so the first install also pulls
+`sentence-transformers` and PyTorch.
+
+---
+
+## Troubleshooting
+
+**`Cannot connect to the Docker daemon`**
+Docker Desktop is not running. Open the app and wait for "Engine running", or use `just start`.
+
+**`tilt: command not found` or `just: command not found`**
+Install them: `brew install tilt just`.
+
+**Results of an Ollama model show errors**
+Ollama is not running or the model is not pulled. Check `ollama list` and `ollama serve`. From the
+container side, check that `http://host.docker.internal:11434` is reachable.
+
+**Groq models do not take part in a run**
+`GROQ_API_KEY` is missing or empty in `.env`, so they are left out of the estimate and the leaderboard. Restart the stack after changing `.env`
+(`just stop`, then `just start`).
+
+**All judged tasks end as `judge_error`**
+The judge model is not available. Run `ollama pull qwen2.5:7b` (or the model you set in `JUDGE_MODEL`).
+
+**Backend does not start after editing a dataset**
+Read the backend log (`just logs`). For a missing key, duplicate id or similar, the message names the
+dataset and the task. For broken JSON it shows the parse error with its position. The container
+restarts automatically (`restart: unless-stopped`), so the error repeats until you fix the file.
+
+**Port 8000, 3000 or 10350 is already in use**
+Find the process with `lsof -i :8000` (or `:3000`, `:10350`) and stop it.
