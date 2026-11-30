@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field
 
 import database as db
 import leaderboard
+import schemas
 from config import DEFAULT_REPETITIONS, DEFAULT_TASKS_PER_CATEGORY, MAX_REPETITIONS, MAX_TASKS_PER_CATEGORY
 from evaluator import UnknownDatasetError, load_datasets, load_tasks, plan_run, run_evaluation, sync_tasks
 from models import build_default_models
@@ -103,7 +104,7 @@ async def _run_evaluation_bg(config: RunConfig) -> None:
 # evaluation (which would also inflate the measured latencies). Routes that touch the
 # evaluation task must stay async, because asyncio tasks belong to the event loop.
 
-@app.get("/models", response_model=list[dict[str, Any]])
+@app.get("/models", response_model=list[schemas.RegisteredModel])
 def list_models() -> list[dict[str, Any]]:
     return db.get_all_models()
 
@@ -121,7 +122,7 @@ def _resolve_scope(scope: leaderboard.Scope, run: int | None) -> leaderboard.Sco
     return run if run is not None else scope
 
 
-@app.get("/datasets", response_model=list[dict[str, Any]])
+@app.get("/datasets", response_model=list[schemas.Dataset])
 def list_datasets() -> list[dict[str, Any]]:
     result = []
     for name, tasks in load_datasets().items():
@@ -132,7 +133,7 @@ def list_datasets() -> list[dict[str, Any]]:
     return result
 
 
-@app.get("/tasks", response_model=list[dict[str, Any]])
+@app.get("/tasks", response_model=list[schemas.Task], response_model_exclude_unset=True)
 def list_tasks(dataset: str | None = None) -> list[dict[str, Any]]:
     """Tasks from the dataset files, with the average score over all valid results."""
     if dataset is None:
@@ -146,7 +147,7 @@ def list_tasks(dataset: str | None = None) -> list[dict[str, Any]]:
     ]
 
 
-@app.post("/run", status_code=202)
+@app.post("/run", status_code=202, response_model=schemas.ActionResult)
 async def trigger_run(config: RunConfig) -> dict[str, str]:
     global _active_task
     if _active_task is not None and not _active_task.done():
@@ -162,7 +163,7 @@ async def trigger_run(config: RunConfig) -> dict[str, str]:
     return {"status": "started", "message": "Evaluation run triggered. Poll /runs for progress."}
 
 
-@app.get("/run/plan", response_model=dict[str, Any])
+@app.get("/run/plan", response_model=schemas.RunPlan)
 def get_run_plan(
     dataset: str = Query(min_length=1),
     repetitions: int = Query(default=DEFAULT_REPETITIONS, ge=1, le=MAX_REPETITIONS),
@@ -173,7 +174,7 @@ def get_run_plan(
     return plan_run(build_default_models(), repetitions, tasks_per_category, dataset)
 
 
-@app.post("/run/cancel", status_code=200)
+@app.post("/run/cancel", status_code=200, response_model=schemas.ActionResult)
 async def cancel_run() -> dict[str, str]:
     global _active_task
     if _active_task is None or _active_task.done():
@@ -184,7 +185,7 @@ async def cancel_run() -> dict[str, str]:
     return {"status": "cancelled", "message": "Evaluation run is being cancelled."}
 
 
-@app.delete("/results", status_code=200)
+@app.delete("/results", status_code=200, response_model=schemas.ActionResult)
 async def reset_results() -> dict[str, str]:
     global _active_task
     if _active_task is not None and not _active_task.done():
@@ -194,7 +195,8 @@ async def reset_results() -> dict[str, str]:
     return {"status": "ok", "message": "All results cleared."}
 
 
-@app.get("/results", response_model=list[dict[str, Any]])
+# exclude_unset: n_datasets and n_datasets_total exist in the allrounder only.
+@app.get("/results", response_model=list[schemas.LeaderboardRow], response_model_exclude_unset=True)
 def get_leaderboard(
     dataset: str | None = None,
     scope: Literal["all", "last"] = "all",
@@ -213,7 +215,7 @@ def get_leaderboard(
     return leaderboard.get_last_run_leaderboard() if scope == "last" else leaderboard.get_allrounder()
 
 
-@app.get("/results/{model_id:path}", response_model=dict[str, Any])
+@app.get("/results/{model_id:path}", response_model=schemas.ModelDetail)
 def get_model_results(
     model_id: str,
     dataset: str | None = None,
@@ -230,12 +232,12 @@ def get_model_results(
     return detail
 
 
-@app.get("/runs", response_model=list[dict[str, Any]])
+@app.get("/runs", response_model=list[schemas.Run])
 def list_runs() -> list[dict[str, Any]]:
     return db.list_runs()
 
 
-@app.get("/runs/{run_id}", response_model=dict[str, Any])
+@app.get("/runs/{run_id}", response_model=schemas.RunDetail)
 def get_run(run_id: int) -> dict[str, Any]:
     """One run with all its results: answers, scores, judge verdicts. Nothing aggregated."""
     run = db.get_run(run_id)
@@ -244,6 +246,6 @@ def get_run(run_id: int) -> dict[str, Any]:
     return {"run": run, "results": db.get_run_results(run_id)}
 
 
-@app.get("/health")
+@app.get("/health", response_model=schemas.Health)
 async def health() -> dict[str, str]:
     return {"status": "ok"}

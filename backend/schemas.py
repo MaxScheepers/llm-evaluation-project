@@ -1,0 +1,171 @@
+"""
+Response models of the API. They document the answers in /docs and make FastAPI check
+them: a missing, mistyped or unknown field fails loudly instead of reaching the UI.
+
+The frontend types in frontend/lib/api.ts mirror these models.
+"""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+ModelType = Literal["local", "cloud"]
+ResultStatus = Literal["ok", "error", "judge_error"]
+ScoringMethod = Literal["exact_match", "label_match", "embedding_similarity", "llm_judge", "unit_tests"]
+
+
+class ApiModel(BaseModel):
+    # Without "forbid", a field added to a query but not here would be dropped silently.
+    model_config = ConfigDict(extra="forbid")
+
+
+class Health(ApiModel):
+    status: str
+
+
+class ActionResult(ApiModel):
+    status: str
+    message: str
+
+
+class RegisteredModel(ApiModel):
+    id: str
+    name: str
+    provider: str
+    type: ModelType
+    created_at: str
+
+
+class Dataset(ApiModel):
+    name: str
+    n_tasks: int
+    categories: dict[str, int]
+
+
+class Task(ApiModel):
+    # Tasks come straight from the dataset files, which may carry extra keys (notes of
+    # the author, for example). Those are not part of the API.
+    model_config = ConfigDict(extra="ignore")
+
+    id: str
+    dataset: str
+    category: str
+    prompt: str
+    reference_answer: str
+    scoring_method: ScoringMethod
+    tests: list[str] | None = None  # unit_tests only
+    n_valid: int
+    avg_score: float | None
+
+
+class PlanModel(ApiModel):
+    model_id: str
+    provider: str
+    type: ModelType
+
+
+class RunPlan(ApiModel):
+    dataset: str
+    models: list[PlanModel]
+    categories: list[str]
+    tasks: int
+    task_ids: list[str]
+    repetitions: int
+    evaluations: int
+    judge_calls: int
+
+
+class LeaderboardRow(ApiModel):
+    """See leaderboard.get_leaderboard for the meaning of the values."""
+
+    model_id: str
+    name: str
+    type: ModelType
+    correctness: float | None
+    latency_ms: float | None
+    consistency_std: float | None
+    n_consistency_tasks: int
+    n_valid: int
+    n_judge_error: int
+    n_total: int
+    overall_score: float | None
+    ranked: bool
+    n_tasks: int
+    ci_low: float | None
+    ci_high: float | None
+    ci_rough: bool
+    rank: int | None
+    # Allrounder only; the route leaves them out of the other leaderboards.
+    n_datasets: int | None = None
+    n_datasets_total: int | None = None
+
+
+class CategoryScore(ApiModel):
+    category: str
+    avg_score: float
+
+
+class JudgeFields(ApiModel):
+    """llm_judge results only; None otherwise."""
+
+    judge_correctness: float | None
+    judge_completeness: float | None
+    judge_clarity: float | None
+    judge_reasoning: str | None
+    judge_model: str | None
+    judge_raw: str | None
+
+
+class ResultFields(JudgeFields):
+    """What every single result carries, together with its task."""
+
+    task_id: str
+    category: str
+    prompt: str
+    reference_answer: str
+    run_index: int
+    model_answer: str | None
+    correctness_score: float | None
+    latency_ms: float | None
+    status: ResultStatus
+    error_message: str | None
+    task_hash: str | None
+    task_changed: bool
+
+
+class ModelTaskResult(ResultFields):
+    run_id: int
+
+
+class ModelDetail(ApiModel):
+    model_id: str
+    category_scores: list[CategoryScore]
+    task_results: list[ModelTaskResult]
+
+
+class Run(ApiModel):
+    id: int
+    status: Literal["running", "completed", "failed"]
+    comparable: bool
+    started_at: str  # UTC, "YYYY-MM-DD HH:MM:SS"
+    finished_at: str | None
+    repetitions: int
+    tasks_per_category: int | None
+    judge_model: str | None
+    judge_prompt_hash: str | None
+    dataset: str
+    generation_config: dict[str, int | float] | None
+    scoring_version: int | None
+
+
+class RunResult(ResultFields):
+    id: int
+    model_id: str
+    model_name: str
+    model_type: ModelType
+    scored_at: str
+
+
+class RunDetail(ApiModel):
+    run: Run
+    results: list[RunResult]
