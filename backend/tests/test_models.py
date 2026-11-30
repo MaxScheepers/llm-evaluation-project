@@ -7,6 +7,8 @@ Only checks which models get registered. No API calls are made.
 import asyncio
 import types
 
+import pytest
+
 import models
 
 
@@ -114,3 +116,19 @@ def test_groq_sends_the_shared_generation_config(monkeypatch):
     assert asyncio.run(model.generate("p")).text == "hi"
     assert sent["temperature"] == models.GENERATION_CONFIG["temperature"]
     assert sent["seed"] == models.GENERATION_CONFIG["seed"]
+
+
+def test_groq_answer_without_content_raises_a_clear_error(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    model = models.GroqModel("qwen/qwen3.8-27b")
+
+    async def create(**kwargs):
+        choice = types.SimpleNamespace(message=types.SimpleNamespace(content=None), finish_reason="length")
+        return types.SimpleNamespace(choices=[choice])
+
+    model._client = types.SimpleNamespace(
+        chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=create))
+    )
+    with pytest.raises(ValueError, match="no text content.*length"):
+        asyncio.run(model.generate("p"))
+

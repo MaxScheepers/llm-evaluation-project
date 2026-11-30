@@ -85,8 +85,8 @@ async def _run_evaluation_bg(config: RunConfig) -> None:
     except asyncio.CancelledError:
         log.warning("Evaluation run cancelled by user.")
         db.fail_stale_runs()
-    except Exception as exc:
-        log.error("Background evaluation failed: %s", exc)
+    except Exception:
+        log.exception("Background evaluation failed")
     finally:
         _active_task = None
 
@@ -105,7 +105,7 @@ def _require_dataset(dataset: str) -> list[dict[str, Any]]:
     try:
         return load_tasks(dataset)
     except UnknownDatasetError as exc:
-        raise HTTPException(status_code=404, detail=str(exc))
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
 def _resolve_scope(scope: db.Scope, run: int | None) -> db.Scope:

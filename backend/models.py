@@ -113,7 +113,11 @@ class GroqModel(BaseModel):
         )
         latency_ms = (time.perf_counter() - start) * 1000
 
-        text = response.choices[0].message.content.strip()
+        choice = response.choices[0]
+        if choice.message.content is None:
+            reason = getattr(choice, "finish_reason", None)
+            raise ValueError(f"Groq returned no text content (finish_reason={reason})")
+        text = choice.message.content.strip()
 
         return ModelResponse(text=text, latency_ms=latency_ms)
 
