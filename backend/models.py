@@ -29,7 +29,6 @@ GENERATION_CONFIG: dict[str, float | int] = {"temperature": 0.0, "seed": 42}
 class ModelResponse:
     text: str
     latency_ms: float
-    model_id: str = ""
 
 
 class BaseModel(ABC):
@@ -74,11 +73,7 @@ class OllamaModel(BaseModel):
             resp.raise_for_status()
             data = resp.json()
         latency_ms = (time.perf_counter() - start) * 1000
-        return ModelResponse(
-            text=data.get("response", "").strip(),
-            latency_ms=latency_ms,
-            model_id=self.model_id,
-        )
+        return ModelResponse(text=data.get("response", "").strip(), latency_ms=latency_ms)
 
     async def warm_up(self) -> None:
         """Load the model into memory with a one-token request, so the first real call
@@ -120,7 +115,7 @@ class GroqModel(BaseModel):
 
         text = response.choices[0].message.content.strip()
 
-        return ModelResponse(text=text, latency_ms=latency_ms, model_id=self.model_id)
+        return ModelResponse(text=text, latency_ms=latency_ms)
 
 
 # ---------------------------------------------------------------------------

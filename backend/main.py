@@ -59,7 +59,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-_active_run_id: int | None = None
 _active_task: asyncio.Task | None = None
 
 
@@ -74,23 +73,20 @@ class RunConfig(BaseModel):
 # ---------------------------------------------------------------------------
 
 async def _run_evaluation_bg(config: RunConfig) -> None:
-    global _active_run_id, _active_task
+    global _active_task
     models = build_default_models()
     try:
-        run_id = await run_evaluation(
+        await run_evaluation(
             dataset=config.dataset,
             models=models,
             repetitions=config.repetitions,
             tasks_per_category=config.tasks_per_category,
         )
-        _active_run_id = run_id
     except asyncio.CancelledError:
         log.warning("Evaluation run cancelled by user.")
         db.fail_stale_runs()
-        _active_run_id = None
     except Exception as exc:
         log.error("Background evaluation failed: %s", exc)
-        _active_run_id = None
     finally:
         _active_task = None
 
@@ -144,7 +140,7 @@ async def list_tasks(dataset: str | None = None) -> list[dict[str, Any]]:
 
 @app.post("/run", status_code=202)
 async def trigger_run(config: RunConfig) -> dict[str, str]:
-    global _active_run_id, _active_task
+    global _active_task
     if _active_task is not None and not _active_task.done():
         log.warning("Run triggered but one is already in progress — rejected.")
         raise HTTPException(status_code=409, detail="An evaluation run is already in progress.")
@@ -154,7 +150,6 @@ async def trigger_run(config: RunConfig) -> dict[str, str]:
         "Evaluation run triggered — dataset=%s reps=%d tasks_per_cat=%d",
         config.dataset, config.repetitions, config.tasks_per_category,
     )
-    _active_run_id = -1
     _active_task = asyncio.create_task(_run_evaluation_bg(config))
     return {"status": "started", "message": "Evaluation run triggered. Poll /runs for progress."}
 

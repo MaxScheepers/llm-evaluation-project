@@ -23,7 +23,7 @@ class FakeModel:
         self.provider = "groq"
 
     async def generate(self, prompt):
-        return ModelResponse(text="answer", latency_ms=1.0, model_id=self.model_id)
+        return ModelResponse(text="answer", latency_ms=1.0)
 
 
 def _task(task_id, category):

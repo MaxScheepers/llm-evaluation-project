@@ -323,7 +323,7 @@ def test_evaluator_passes_tests_and_stores_the_summary_as_ok(monkeypatch):
         model_id, provider, model_type = "g", "groq", "cloud"
 
         async def generate(self, prompt):
-            return ModelResponse(text=NO_EMPTY_CASE, latency_ms=5.0, model_id="g")
+            return ModelResponse(text=NO_EMPTY_CASE, latency_ms=5.0)
 
     rows: list[dict] = []
     monkeypatch.setattr(evaluator, "insert_result", lambda **kw: rows.append(kw))
