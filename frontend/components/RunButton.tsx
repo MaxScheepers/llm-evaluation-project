@@ -135,12 +135,13 @@ export default function RunButton({ onRunStart, onRunEnd }: Props) {
 
   return (
     <>
-      <div className="flex flex-col items-end gap-2">
+      {/* ml-auto: stays on the right, also when it wraps below the view controls. */}
+      <div className="ml-auto flex flex-col items-end gap-2">
         <div className="flex gap-2">
           {isRunning && (
             <button
               onClick={handleCancel}
-              className="rounded-md border border-red-700 px-4 py-2 text-sm font-medium text-red-400 hover:bg-red-900/30 transition-colors"
+              className="h-[30px] rounded-md border border-red-700 px-3 text-xs font-medium text-red-400 hover:bg-red-900/30 transition-colors"
             >
               Cancel
             </button>
@@ -148,10 +149,10 @@ export default function RunButton({ onRunStart, onRunEnd }: Props) {
           <button
             onClick={() => !isRunning && setShowModal(true)}
             disabled={isRunning}
-            className="flex items-center gap-2 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+            className="flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-md bg-indigo-600 px-3 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
           >
             {isRunning && (
-              <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
+              <svg className="h-3 w-3 animate-spin" viewBox="0 0 24 24" fill="none">
                 <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
                 <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
               </svg>

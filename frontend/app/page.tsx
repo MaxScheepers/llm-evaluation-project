@@ -107,27 +107,27 @@ function Leaderboard() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:gap-6">
-        <div className="min-w-0 max-w-full">
-          <h2 className="text-2xl font-bold">Leaderboard</h2>
-          <p className="text-sm text-gray-400 mt-1">
-            Models ranked by overall score, which is the correctness (0–5). Models that cannot
-            be told apart share a rank (e.g. 2=). Consistency and latency are shown for
-            reference only.
-          </p>
-          <div className="mt-3 space-y-2">
+      <div>
+        <h2 className="text-2xl font-bold">Leaderboard</h2>
+        <p className="text-sm text-gray-400 mt-1">
+          Models ranked by overall score, which is the correctness (0–5). Models that cannot
+          be told apart share a rank (e.g. 2=). Consistency and latency are shown for
+          reference only.
+        </p>
+        <div className="mt-3 space-y-2">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <ViewControls refreshKey={refreshKey} />
-            {!loadError && <p className="text-xs text-gray-500">{describeView(view, runs)}</p>}
+            <RunButton
+              onRunStart={() => setIsRunning(true)}
+              onRunEnd={() => {
+                setIsRunning(false);
+                setRefreshKey((k) => k + 1);
+                fetchLeaderboard();
+              }}
+            />
           </div>
+          {!loadError && <p className="text-xs text-gray-500">{describeView(view, runs)}</p>}
         </div>
-        <RunButton
-          onRunStart={() => setIsRunning(true)}
-          onRunEnd={() => {
-            setIsRunning(false);
-            setRefreshKey((k) => k + 1);
-            fetchLeaderboard();
-          }}
-        />
       </div>
 
       {resetError && (
