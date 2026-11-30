@@ -725,3 +725,13 @@ def test_allrounder_ranks_a_perfect_pass_fail_model(tmp_db):
     rows = {r["model_id"]: r for r in db.get_allrounder("all")}
     assert rows["m2"]["rank"] == 1 and rows["m2"]["ci_low"] is not None
     assert rows["m1"]["rank"] == 2
+
+
+def test_runs_say_whether_they_are_comparable(tmp_db):
+    old = _old_version_run(1.0)
+    failed = db.create_run()
+    db.finish_run(failed, "failed")
+    running = db.create_run()
+    flags = {r["id"]: r["comparable"] for r in db.list_runs()}
+    assert flags == {tmp_db: True, old: False, failed: False, running: False}
+    assert db.get_run(tmp_db)["comparable"] is True

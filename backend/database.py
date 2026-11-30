@@ -727,10 +727,15 @@ def count_comparable_runs(dataset: str) -> int:
 
 
 def _run_dict(row: sqlite3.Row) -> dict[str, Any]:
-    """A run row as a dict, with generation_config decoded from JSON."""
+    """
+    A run row as a dict, with generation_config decoded from JSON and `comparable`: whether
+    the run counts in scope "all"/"last" (completed and scored with the current formulas,
+    the same rule as _COMPARABLE_RUN). The UI uses it to explain why older runs are hidden.
+    """
     run = dict(row)
     config = run.get("generation_config")
     run["generation_config"] = json.loads(config) if config else None
+    run["comparable"] = run["status"] == "completed" and (run["scoring_version"] or 1) == SCORING_VERSION
     return run
 
 

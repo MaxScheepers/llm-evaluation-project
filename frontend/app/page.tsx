@@ -23,10 +23,33 @@ function describeView(view: ReturnType<typeof useView>[0], runs: Run[]): string 
     return run ? `Run #${run.id} · ${plural(run.repetitions)} · ${run.status}` : `Run #${view.run}`;
   }
   if (view.scope === "last") {
-    const last = ofDataset.find((r) => r.status === "completed");
-    return last ? `Run #${last.id} · ${plural(last.repetitions)}` : "No completed run yet";
+    const last = ofDataset.find((r) => r.comparable);
+    return last ? `Run #${last.id} · ${plural(last.repetitions)}` : "No comparable run yet";
   }
   return "All runs of this dataset combined";
+}
+
+/**
+ * Text for an empty table. "Last Run" and "All Runs" only count runs scored with the current
+ * formulas, so after a scoring change older runs vanish from them; say so instead of
+ * suggesting there is no data at all.
+ */
+function emptyMessage(view: ReturnType<typeof useView>[0], runs: Run[]): string {
+  if (view.run !== null) return "This run has no results.";
+  const inView = view.dataset === null ? runs : runs.filter((r) => r.dataset === view.dataset);
+  if (inView.some((r) => r.comparable)) {
+    return "The comparable runs in this view have no valid results.";
+  }
+  const hidden = inView.filter((r) => r.status === "completed" && !r.comparable).length;
+  if (hidden === 0) {
+    return "No results yet. Run an evaluation to get started.";
+  }
+  const one = hidden === 1;
+  return (
+    `No comparable runs yet. ${hidden} completed run${one ? " was" : "s were"} scored with ` +
+    `an older version of the scoring formulas and ${one ? "is" : "are"} not mixed into these ` +
+    "statistics. Start a new run, or open an old one under Single Run."
+  );
 }
 
 function Leaderboard() {
@@ -98,7 +121,13 @@ function Leaderboard() {
       ) : (
         <>
           {data.length > 0 && <LeaderboardChart data={data} />}
-          <LeaderboardTable data={data} view={view} isRunning={isRunning} onReset={handleReset} />
+          <LeaderboardTable
+            data={data}
+            view={view}
+            isRunning={isRunning}
+            onReset={handleReset}
+            emptyMessage={emptyMessage(view, runs)}
+          />
         </>
       )}
     </div>

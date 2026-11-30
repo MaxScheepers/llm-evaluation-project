@@ -56,24 +56,42 @@ export default function ViewControls({ refreshKey = 0 }: { refreshKey?: number }
         </select>
       </label>
 
-      <ScopeToggle scope={view.run === null ? view.scope : null} onChange={(scope) => setView({ scope })} />
-
-      <select
-        aria-label="Single run"
-        className={SELECT}
-        value={view.run ?? ""}
-        onChange={(e) => {
-          const run = runs.find((r) => r.id === Number(e.target.value));
-          if (run) setView({ dataset: run.dataset, run: run.id });
+      <ScopeToggle
+        mode={view.run === null ? view.scope : "single"}
+        singleDisabled={selectableRuns.length === 0}
+        onChange={(mode) => {
+          if (mode !== "single") {
+            setView({ scope: mode });
+            return;
+          }
+          if (view.run !== null) return;
+          // Single run starts on the newest run of the chosen dataset (or of all datasets in
+          // the allrounder, which then switches to that run's dataset); the dropdown picks
+          // another one. A dataset without runs keeps the tab disabled.
+          const newest = selectableRuns[0];
+          if (newest) setView({ dataset: newest.dataset, run: newest.id });
         }}
-      >
-        <option value="">Single run…</option>
-        {selectableRuns.map((r) => (
-          <option key={r.id} value={r.id}>
-            {runLabel(r, view.dataset === null)}
-          </option>
-        ))}
-      </select>
+      />
+
+      {view.run !== null && (
+        <select
+          aria-label="Single run"
+          className={SELECT}
+          value={view.run}
+          onChange={(e) => {
+            const run = runs.find((r) => r.id === Number(e.target.value));
+            if (run) setView({ dataset: run.dataset, run: run.id });
+          }}
+        >
+          {selectableRuns.map((r) => (
+            <option key={r.id} value={r.id}>
+              {runLabel(r, view.dataset === null)}
+            </option>
+          ))}
+          {/* The URL can name a run that is not in the list (deleted): keep it selectable. */}
+          {!selectableRuns.some((r) => r.id === view.run) && <option value={view.run}>#{view.run}</option>}
+        </select>
+      )}
     </div>
   );
 }

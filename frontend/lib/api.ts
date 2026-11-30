@@ -95,6 +95,8 @@ export interface ModelDetail {
 export interface Run {
   id: number;
   status: "running" | "completed" | "failed";
+  /** Counts in "Last Run" / "All Runs": completed and scored with the current formulas. */
+  comparable: boolean;
   started_at: string;
   finished_at: string | null;
   repetitions: number;

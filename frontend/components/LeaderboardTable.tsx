@@ -8,6 +8,8 @@ interface Props {
   view: View;
   isRunning: boolean;
   onReset: () => void;
+  /** Shown in the empty table; the page knows why it is empty. */
+  emptyMessage?: string;
 }
 
 const UNRANKED_HINT =
@@ -36,7 +38,13 @@ function rankLabel(row: ModelRow, data: ModelRow[]): string {
   return tied ? `${row.rank}=` : String(row.rank);
 }
 
-export default function LeaderboardTable({ data, view, isRunning, onReset }: Props) {
+export default function LeaderboardTable({
+  data,
+  view,
+  isRunning,
+  onReset,
+  emptyMessage = "No results yet. Run an evaluation to get started.",
+}: Props) {
   const allrounder = view.dataset === null;
   const hasUnranked = data.some((row) => !row.ranked);
   return (
@@ -75,7 +83,7 @@ export default function LeaderboardTable({ data, view, isRunning, onReset }: Pro
           {data.length === 0 && (
             <tr>
               <td colSpan={allrounder ? 9 : 8} className="px-4 py-8 text-center text-gray-500">
-                No results yet. Run an evaluation to get started.
+                {emptyMessage}
               </td>
             </tr>
           )}
