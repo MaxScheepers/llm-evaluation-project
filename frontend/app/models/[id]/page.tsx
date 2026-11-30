@@ -10,6 +10,7 @@ import { LoadError, TEXT_BLOCK } from "@/components/ui";
 import { useView } from "@/lib/useView";
 import ViewControls from "@/components/ViewControls";
 import ModelRadar from "@/components/ModelRadar";
+import ModelSelect from "@/components/ModelSelect";
 import TestCount from "@/components/TestCount";
 import ResultCard, { STATUS_STYLE } from "@/components/ResultCard";
 
@@ -67,7 +68,8 @@ function ModelDetailView({ modelId }: { modelId: string }) {
         <Link href={`/?${viewQuery(view)}`} className="text-sm text-gray-400 hover:text-gray-200 transition-colors">
           ← Leaderboard
         </Link>
-        <h2 className="text-2xl font-bold">{modelId}</h2>
+        <h2 className="text-2xl font-bold">Models</h2>
+        <ModelSelect modelId={modelId} view={view} />
       </div>
       <ViewControls />
 

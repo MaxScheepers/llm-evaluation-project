@@ -23,6 +23,14 @@ export function viewQuery(view: View): string {
   return params.toString();
 }
 
+export interface RegisteredModel {
+  id: string;
+  name: string;
+  provider: string;
+  type: "local" | "cloud";
+  created_at: string;
+}
+
 export interface ModelRow {
   model_id: string;
   name: string;
@@ -226,6 +234,8 @@ export const api = {
 
   modelDetail: (id: string, view: View): Promise<ModelDetail> =>
     getJson(`/results/${encodeURIComponent(id)}?${viewQuery(view)}`),
+
+  models: (): Promise<RegisteredModel[]> => getJson("/models"),
 
   datasets: (): Promise<Dataset[]> => getJson("/datasets"),
 
