@@ -151,11 +151,6 @@ export default function LeaderboardTable({
                         : allrounder
                           ? "no range"
                           : "n<10"}
-                      {row.ci_low !== null && row.ci_rough && (
-                        <span className="ml-1 text-amber-500/80" title="Fewer than 20 tasks: the range is rough.">
-                          rough
-                        </span>
-                      )}
                     </span>
                   )}
                 </td>

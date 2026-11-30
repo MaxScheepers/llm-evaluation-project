@@ -93,7 +93,6 @@ class LeaderboardRow(ApiModel):
     n_tasks: int
     ci_low: float | None
     ci_high: float | None
-    ci_rough: bool
     rank: int | None
     # Allrounder only; the route leaves them out of the other leaderboards.
     n_datasets: int | None = None

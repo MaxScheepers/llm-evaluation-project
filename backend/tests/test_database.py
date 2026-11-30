@@ -585,7 +585,6 @@ def test_leaderboard_rows_carry_the_uncertainty_fields(tmp_db):
     [row] = leaderboard.get_leaderboard("all", "basic")
     assert row["n_tasks"] == 12
     assert row["ci_low"] <= row["overall_score"] <= row["ci_high"]
-    assert row["ci_rough"] is True
     assert row["rank"] == 1
     assert "_samples" not in row
 
@@ -594,7 +593,7 @@ def test_no_interval_below_ten_tasks(tmp_db):
     ids = _tasks("basic", 9)
     _scored_run("basic", {"m1": _varied(9)}, ids)
     [row] = leaderboard.get_leaderboard("all", "basic")
-    assert (row["n_tasks"], row["ci_low"], row["ci_high"], row["ci_rough"]) == (9, None, None, False)
+    assert (row["n_tasks"], row["ci_low"], row["ci_high"]) == (9, None, None)
 
 
 def test_equal_models_share_a_rank_and_a_better_one_ranks_above(tmp_db):
@@ -621,7 +620,7 @@ def test_allrounder_has_interval_and_rank_with_enough_tasks_everywhere(tmp_db):
     assert rows["m2"]["rank"] == 1 and rows["m1"]["rank"] == 2
     for r in rows.values():
         assert r["ci_low"] <= r["overall_score"] <= r["ci_high"]
-        assert r["n_tasks"] == 20 and r["ci_rough"] is True
+        assert r["n_tasks"] == 20
         assert "_samples" not in r
 
 
@@ -630,7 +629,7 @@ def test_allrounder_without_enough_tasks_in_a_dataset_has_no_interval_or_rank(tm
     _scored_run("basic", {"m1": _varied(10)}, basic)
     _scored_run("hard", {"m1": _varied(4)}, hard)
     [row] = leaderboard.get_allrounder()
-    assert (row["ci_low"], row["ci_high"], row["rank"], row["ci_rough"]) == (None, None, None, False)
+    assert (row["ci_low"], row["ci_high"], row["rank"]) == (None, None, None)
     assert row["ranked"] is True
 
 

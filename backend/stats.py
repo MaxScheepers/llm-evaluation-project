@@ -28,8 +28,6 @@ _POOLED_BOARD = 0
 
 # Below this many tasks a model gets no interval: the range would be mostly noise.
 MIN_TASKS_FOR_CI = 10
-# Below this many tasks an interval is shown but flagged as rough.
-MIN_TASKS_FOR_FIRM_CI = 20
 # Two models are only compared on at least this many shared tasks.
 MIN_SHARED_FOR_RANK = 10
 
@@ -179,7 +177,7 @@ def ranks_from_better(better: np.ndarray, eligible: Sequence[bool]) -> list[int 
 
 def _empty_stats(n_tasks: int) -> dict[str, Any]:
     return {"n_tasks": n_tasks, "ci_low": None, "ci_high": None,
-            "ci_rough": False, "rank": None, "samples": None}
+            "rank": None, "samples": None}
 
 
 def model_interval(scores: np.ndarray, idx: np.ndarray) -> dict[str, Any]:
@@ -197,7 +195,6 @@ def model_interval(scores: np.ndarray, idx: np.ndarray) -> dict[str, Any]:
     result = _empty_stats(n)
     if n < MIN_TASKS_FOR_CI:
         return result
-    result["ci_rough"] = n < MIN_TASKS_FOR_FIRM_CI
     result["samples"] = bootstrap_means(scores, idx)
     if is_binary(own):
         low, high = wilson_interval(int(np.sum(own == MAX_SCORE)), n)
@@ -222,7 +219,7 @@ def analyse_board(
     by all models: comparisons are paired and the result does not depend on which
     other boards were computed before. eligible marks the
     models that take part in the ranking (the leaderboard's `ranked` flag).
-    Returns per model: n_tasks, ci_low, ci_high, ci_rough, rank, samples.
+    Returns per model: n_tasks, ci_low, ci_high, rank, samples.
     """
     idx = resample_indices(categories, n_boot, np.random.default_rng(seed))
     out = [model_interval(row, idx) for row in matrix]

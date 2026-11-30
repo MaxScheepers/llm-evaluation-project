@@ -64,13 +64,11 @@ def test_percentile_ci_narrows_with_more_tasks():
     assert widths[1] < widths[0]
 
 
-def test_no_interval_below_ten_tasks_and_rough_below_twenty():
+def test_no_interval_below_ten_tasks():
     scores = np.linspace(0, 5, 9)
     assert stats.model_interval(scores, _idx(["c"] * 9))["ci_low"] is None
     r = stats.model_interval(np.linspace(0, 5, 12), _idx(["c"] * 12))
-    assert r["ci_low"] is not None and r["ci_rough"] and r["n_tasks"] == 12
-    r = stats.model_interval(np.linspace(0, 5, 20), _idx(["c"] * 20))
-    assert not r["ci_rough"]
+    assert r["ci_low"] is not None and r["n_tasks"] == 12
 
 
 def test_missing_tasks_are_skipped():

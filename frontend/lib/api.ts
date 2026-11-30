@@ -49,8 +49,6 @@ export interface ModelRow {
    *  (allrounder: unless every dataset has a bootstrap range). */
   ci_low: number | null;
   ci_high: number | null;
-  /** true when the range rests on fewer than 20 tasks (in some dataset, for the allrounder). */
-  ci_rough: boolean;
   /** 1 + number of models clearly better (paired bootstrap). Equal ranks are ties.
    *  null for unranked models (and, in the allrounder, models without a range). */
   rank: number | null;

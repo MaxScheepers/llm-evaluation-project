@@ -81,9 +81,8 @@ def get_leaderboard(scope: Scope = "all", dataset: str | None = None) -> list[di
     The overall score is the correctness (see _overall_score).
 
     Each row also carries its uncertainty (see stats.py): n_tasks, a 95% bootstrap
-    interval ci_low/ci_high (None below stats.MIN_TASKS_FOR_CI tasks), ci_rough (fewer
-    than stats.MIN_TASKS_FOR_FIRM_CI tasks) and rank, where models that cannot be told
-    apart share a rank. The sort order is unchanged: ranked first, then by overall score.
+    interval ci_low/ci_high (None below stats.MIN_TASKS_FOR_CI tasks) and rank, where
+    models that cannot be told apart share a rank. The sort order is unchanged: ranked first, then by overall score.
     """
     return _without_samples(_leaderboard(scope, dataset))
 
@@ -195,7 +194,7 @@ def _task_scores(scope: Scope, dataset: str | None) -> list[dict[str, Any]]:
 
 def _add_uncertainty(rows: list[dict[str, Any]], scope: Scope, dataset: str | None) -> None:
     """
-    Add n_tasks, ci_low, ci_high, ci_rough and rank to every row (see stats.py), plus
+    Add n_tasks, ci_low, ci_high and rank to every row (see stats.py), plus
     the private key _samples (bootstrap means, or None) that get_allrounder needs.
     Only ranked models take part in the ranking; the others keep rank None.
     """
@@ -219,7 +218,6 @@ def _add_uncertainty(rows: list[dict[str, Any]], scope: Scope, dataset: str | No
         r["n_tasks"] = b["n_tasks"]
         r["ci_low"] = _round(b["ci_low"])
         r["ci_high"] = _round(b["ci_high"])
-        r["ci_rough"] = b["ci_rough"]
         r["rank"] = b["rank"]
         r["_samples"] = b["samples"]
 
@@ -318,7 +316,7 @@ def get_allrounder() -> list[dict[str, Any]]:
     gets them only if it has bootstrap means in every dataset (stats.MIN_TASKS_FOR_CI
     tasks each; pass/fail models have them too, Wilson only changes the shown range);
     otherwise ci and rank are None and it is
-    listed in score order without a rank number. ci_rough is set if any dataset is rough.
+    listed in score order without a rank number.
     """
     boards = [rows for rows in (_leaderboard("all", d) for d in _datasets_with_results()) if rows]
     by_model: dict[str, list[dict[str, Any]]] = {}
@@ -353,7 +351,6 @@ def get_allrounder() -> list[dict[str, Any]]:
             "n_datasets_total": len(boards),
             "ranked": len(rs) == len(boards) and all(r["ranked"] for r in rs),
             "n_tasks": sum(r["n_tasks"] for r in rs),
-            "ci_rough": any(r["ci_rough"] for r in rs),
         }
         row["overall_score"] = _overall_score(row)
         result.append(row)
@@ -362,8 +359,6 @@ def get_allrounder() -> list[dict[str, Any]]:
     uncertainty = stats.analyse_allrounder(samples, [r["ranked"] for r in result])
     for row, u in zip(result, uncertainty):
         row["ci_low"], row["ci_high"], row["rank"] = _round(u["ci_low"]), _round(u["ci_high"]), u["rank"]
-        if row["ci_low"] is None:
-            row["ci_rough"] = False
     return _sort_ranked(result)
 
 
