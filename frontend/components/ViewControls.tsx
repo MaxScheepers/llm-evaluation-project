@@ -6,7 +6,7 @@ import { useView } from "@/lib/useView";
 import ScopeToggle, { ViewMode } from "@/components/ScopeToggle";
 
 const SELECT =
-  "rounded-md border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-200 focus:outline-none focus:border-indigo-500";
+  "max-w-full rounded-md border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-200 focus:outline-none focus:border-indigo-500";
 
 export function runLabel(run: Run): string {
   const date = run.started_at.slice(0, 16).replace("T", " ");

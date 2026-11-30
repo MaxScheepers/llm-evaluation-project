@@ -103,7 +103,7 @@ function ModelDetailView({ modelId }: { modelId: string }) {
         <>
           {detail.category_scores.length > 0 && <ModelRadar scores={detail.category_scores} />}
 
-          <div className="rounded-lg border border-gray-800 bg-gray-900 overflow-hidden">
+          <div className="rounded-lg border border-gray-800 bg-gray-900 overflow-x-auto [container-type:inline-size]">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-gray-800 text-gray-400 text-xs uppercase tracking-wider">
@@ -131,7 +131,9 @@ function ModelDetailView({ modelId }: { modelId: string }) {
                         <td className="px-4 py-3">
                           <span className="rounded-full px-2 py-0.5 text-xs bg-gray-800 text-gray-300">{t.category}</span>
                         </td>
-                        <td className="px-4 py-3 text-gray-300 max-w-xs truncate" title={t.prompt}>{t.prompt}</td>
+                        <td className="px-4 py-3 text-gray-300" title={t.prompt}>
+                          <div className="w-48 truncate xl:w-72">{t.prompt}</div>
+                        </td>
                         <td className="px-4 py-3 text-right font-medium text-indigo-300">
                           {t.avg_correctness === null ? "–" : t.avg_correctness.toFixed(2)}
                         </td>
@@ -143,21 +145,23 @@ function ModelDetailView({ modelId }: { modelId: string }) {
                       {isOpen && (
                         <tr className="border-b border-gray-800">
                           <td colSpan={6} className="p-0">
-                            <div className="px-4 py-3 bg-gray-900/60">
-                              <p className="text-xs uppercase tracking-wider text-gray-500 mb-1">Prompt</p>
-                              <pre className="whitespace-pre-wrap break-words rounded-md bg-gray-950 border border-gray-800 p-3 text-xs text-gray-300">{t.prompt}</pre>
-                            </div>
-                            {detail.task_results
-                              .filter((r) => r.task_id === t.task_id)
-                              .map((r) => (
-                                <div key={`${r.run_id}-${r.run_index}`} className="border-t border-gray-800">
-                                  <div className="flex items-center gap-3 px-4 pt-3 text-xs text-gray-400">
-                                    <span>Run #{r.run_id} · repetition {r.run_index + 1}</span>
-                                    <span className={`rounded-full px-2 py-0.5 ${STATUS_STYLE[r.status]}`}>{r.status}</span>
+                            <div className="sticky left-0 w-[100cqw]">
+                              <div className="px-4 py-3 bg-gray-900/60">
+                                <p className="text-xs uppercase tracking-wider text-gray-500 mb-1">Prompt</p>
+                                <pre className="whitespace-pre-wrap break-words rounded-md bg-gray-950 border border-gray-800 p-3 text-xs text-gray-300">{t.prompt}</pre>
+                              </div>
+                              {detail.task_results
+                                .filter((r) => r.task_id === t.task_id)
+                                .map((r) => (
+                                  <div key={`${r.run_id}-${r.run_index}`} className="border-t border-gray-800">
+                                    <div className="flex items-center gap-3 px-4 pt-3 text-xs text-gray-400">
+                                      <span>Run #{r.run_id} · repetition {r.run_index + 1}</span>
+                                      <span className={`rounded-full px-2 py-0.5 ${STATUS_STYLE[r.status]}`}>{r.status}</span>
+                                    </div>
+                                    <ResultCard r={r} showPrompt={false} />
                                   </div>
-                                  <ResultCard r={r} showPrompt={false} />
-                                </div>
-                              ))}
+                                ))}
+                            </div>
                           </td>
                         </tr>
                       )}

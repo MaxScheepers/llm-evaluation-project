@@ -161,10 +161,10 @@ export default function RunButton({ onRunStart, onRunEnd }: Props) {
 
       {showModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
           onClick={(e) => e.target === e.currentTarget && setShowModal(false)}
         >
-          <div className="w-full max-w-md rounded-xl bg-gray-900 border border-gray-700 p-6 shadow-2xl">
+          <div className="max-h-full w-full max-w-md overflow-y-auto rounded-xl bg-gray-900 border border-gray-700 p-6 shadow-2xl">
             <h2 className="text-lg font-semibold text-white mb-1">Configure Run</h2>
             <p className="text-sm text-gray-400 mb-6">
               Fewer reps and tasks = faster run. Good starting point: 1 rep, 2 tasks.

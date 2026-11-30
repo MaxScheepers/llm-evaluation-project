@@ -77,7 +77,7 @@ export default function TasksPage() {
       {tasks === null && !error && <p className="text-sm text-gray-500">Loading…</p>}
 
       {tasks && (
-        <div className="rounded-lg border border-gray-800 bg-gray-900 overflow-hidden">
+        <div className="rounded-lg border border-gray-800 bg-gray-900 overflow-x-auto [container-type:inline-size]">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-gray-800 text-gray-400 text-xs uppercase tracking-wider">
@@ -102,8 +102,12 @@ export default function TasksPage() {
                       <span className="rounded-full px-2 py-0.5 text-xs bg-gray-800 text-gray-300">{t.category}</span>
                     </td>
                     <td className="px-4 py-3 text-gray-400 text-xs">{METHOD_LABEL[t.scoring_method]}</td>
-                    <td className="px-4 py-3 text-gray-300 max-w-xs truncate" title={t.prompt}>{t.prompt}</td>
-                    <td className="px-4 py-3 text-gray-300 max-w-xs truncate" title={t.reference_answer}>{t.reference_answer}</td>
+                    <td className="px-4 py-3 text-gray-300" title={t.prompt}>
+                      <div className="w-32 truncate xl:w-48">{t.prompt}</div>
+                    </td>
+                    <td className="px-4 py-3 text-gray-300" title={t.reference_answer}>
+                      <div className="w-32 truncate xl:w-48">{t.reference_answer}</div>
+                    </td>
                     <td className="px-4 py-3 text-right text-indigo-300">
                       {t.avg_score === null ? "–" : t.avg_score.toFixed(2)}
                       <span className="ml-1 text-xs text-gray-600">({t.n_valid})</span>
@@ -111,21 +115,23 @@ export default function TasksPage() {
                   </tr>
                   {open.has(t.id) && (
                     <tr className="border-b border-gray-800">
-                      <td colSpan={7} className="px-4 py-3 bg-gray-900/60 space-y-3">
-                        <div>
-                          <p className="text-xs uppercase tracking-wider text-gray-500 mb-1">Prompt</p>
-                          <pre className="whitespace-pre-wrap break-words rounded-md bg-gray-950 border border-gray-800 p-3 text-xs text-gray-300">{t.prompt}</pre>
-                        </div>
-                        <div>
-                          <p className="text-xs uppercase tracking-wider text-gray-500 mb-1">Reference answer</p>
-                          <pre className="whitespace-pre-wrap break-words rounded-md bg-gray-950 border border-gray-800 p-3 text-xs text-gray-300">{t.reference_answer}</pre>
-                        </div>
-                        {t.tests && t.tests.length > 0 && (
+                      <td colSpan={7} className="p-0">
+                        <div className="sticky left-0 w-[100cqw] space-y-3 bg-gray-900/60 px-4 py-3">
                           <div>
-                            <p className="text-xs uppercase tracking-wider text-gray-500 mb-1">Unit tests</p>
-                            <pre className="whitespace-pre-wrap break-words rounded-md bg-gray-950 border border-gray-800 p-3 text-xs text-gray-300">{t.tests.join("\n")}</pre>
+                            <p className="text-xs uppercase tracking-wider text-gray-500 mb-1">Prompt</p>
+                            <pre className="whitespace-pre-wrap break-words rounded-md bg-gray-950 border border-gray-800 p-3 text-xs text-gray-300">{t.prompt}</pre>
                           </div>
-                        )}
+                          <div>
+                            <p className="text-xs uppercase tracking-wider text-gray-500 mb-1">Reference answer</p>
+                            <pre className="whitespace-pre-wrap break-words rounded-md bg-gray-950 border border-gray-800 p-3 text-xs text-gray-300">{t.reference_answer}</pre>
+                          </div>
+                          {t.tests && t.tests.length > 0 && (
+                            <div>
+                              <p className="text-xs uppercase tracking-wider text-gray-500 mb-1">Unit tests</p>
+                              <pre className="whitespace-pre-wrap break-words rounded-md bg-gray-950 border border-gray-800 p-3 text-xs text-gray-300">{t.tests.join("\n")}</pre>
+                            </div>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   )}

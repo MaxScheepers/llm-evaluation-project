@@ -36,7 +36,7 @@ export default function RunsPage() {
       {error && <p className="text-sm text-red-400">Could not load the runs.</p>}
       {runs === null && !error && <p className="text-sm text-gray-500">Loading…</p>}
       {runs && (
-        <div className="rounded-lg border border-gray-800 bg-gray-900 overflow-hidden">
+        <div className="rounded-lg border border-gray-800 bg-gray-900 overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-gray-800 text-gray-400 text-xs uppercase tracking-wider">

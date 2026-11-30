@@ -89,8 +89,8 @@ function Leaderboard() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-start justify-between gap-6">
-        <div>
+      <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:gap-6">
+        <div className="min-w-0 max-w-full">
           <h2 className="text-2xl font-bold">Leaderboard</h2>
           <p className="text-sm text-gray-400 mt-1">
             Models ranked by overall score, which is the correctness (0–5). Models that cannot

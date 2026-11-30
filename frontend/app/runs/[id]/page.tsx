@@ -144,7 +144,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
       {groups.length === 0 && <p className="text-sm text-gray-500">No results match the filters.</p>}
 
       {groups.map(([key, items]) => (
-        <div key={key} className="rounded-lg border border-gray-800 bg-gray-900 overflow-hidden">
+        <div key={key} className="rounded-lg border border-gray-800 bg-gray-900 overflow-x-auto [container-type:inline-size]">
           <div className="px-4 py-3 border-b border-gray-800">
             <p className="text-sm font-medium text-gray-200">
               {groupBy === "task" ? (
@@ -185,11 +185,17 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
                     <td className="px-4 py-2">
                       <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_STYLE[r.status]}`}>{r.status}</span>
                     </td>
-                    <td className="px-4 py-2 text-gray-400 max-w-xs truncate" title={r.model_answer ?? ""}>{r.model_answer ?? "–"}</td>
+                    <td className="px-4 py-2 text-gray-400" title={r.model_answer ?? ""}>
+                      <div className="w-40 truncate lg:w-64 xl:w-80">{r.model_answer ?? "–"}</div>
+                    </td>
                   </tr>
                   {open.has(r.id) && (
                     <tr className="border-b border-gray-800">
-                      <td colSpan={6} className="p-0"><ResultCard r={r} showPrompt={groupBy === "model"} /></td>
+                      <td colSpan={6} className="p-0">
+                        <div className="sticky left-0 w-[100cqw]">
+                          <ResultCard r={r} showPrompt={groupBy === "model"} />
+                        </div>
+                      </td>
                     </tr>
                   )}
                 </Fragment>
