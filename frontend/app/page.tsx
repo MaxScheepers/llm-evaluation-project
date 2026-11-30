@@ -21,7 +21,9 @@ function describeView(view: ReturnType<typeof useView>[0], runs: Run[]): string 
   const ofDataset = runs.filter((r) => r.dataset === view.dataset);
   if (view.run !== null) {
     const run = ofDataset.find((r) => r.id === view.run);
-    return run ? `Run #${run.id} · ${plural(run.repetitions)} · ${run.status}` : `Run #${view.run}`;
+    return run
+      ? `Run #${run.id} · ${plural(run.repetitions)} · ${run.status}`
+      : `Run #${view.run} was not found in dataset ${view.dataset}`;
   }
   return "All runs of this dataset combined";
 }
@@ -32,7 +34,10 @@ function describeView(view: ReturnType<typeof useView>[0], runs: Run[]): string 
  * suggesting there is no data at all.
  */
 function emptyMessage(view: ReturnType<typeof useView>[0], runs: Run[]): string {
-  if (view.run !== null) return "This run has no results.";
+  if (view.run !== null) {
+    const found = runs.some((r) => r.id === view.run && r.dataset === view.dataset);
+    return found ? "This run has no results." : "There is no such run. Pick another one above.";
+  }
   const inView = view.dataset === null ? runs : runs.filter((r) => r.dataset === view.dataset);
   if (inView.some((r) => r.comparable)) {
     return "The comparable runs in this view have no valid results.";

@@ -21,12 +21,14 @@ export function runLabel(run: Run): string {
 export default function ViewControls({ refreshKey = 0 }: { refreshKey?: number }) {
   const [view, setView] = useView();
   const [datasets, setDatasets] = useState<Dataset[]>([]);
-  const [runs, setRuns] = useState<Run[]>([]);
+  // null while loading or when the list could not be loaded.
+  const [runList, setRunList] = useState<Run[] | null>(null);
+  const runs = runList ?? [];
 
   // refreshKey: reload the run list after a new run finished.
   useEffect(() => {
     api.datasets().then(setDatasets).catch(() => setDatasets([]));
-    api.runs().then(setRuns).catch(() => setRuns([]));
+    api.runs().then(setRunList).catch(() => setRunList(null));
   }, [refreshKey]);
 
   const mode: ViewMode = view.run !== null ? "single" : view.dataset !== null ? "dataset" : view.scope;
@@ -90,8 +92,13 @@ export default function ViewControls({ refreshKey = 0 }: { refreshKey?: number }
               {runLabel(r)}
             </option>
           ))}
-          {/* The URL can name a run that is not in the list (deleted): keep it selectable. */}
-          {!runs.some((r) => r.id === view.run) && <option value={view.run}>#{view.run}</option>}
+          {/* The URL can name a run that is not in the list (deleted): show it as such. */}
+          {!runs.some((r) => r.id === view.run) && (
+            <option value={view.run}>
+              #{view.run}
+              {runList !== null && " (not found)"}
+            </option>
+          )}
         </select>
       )}
     </div>

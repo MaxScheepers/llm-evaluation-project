@@ -12,6 +12,8 @@ interface Props {
 // How often a running evaluation is checked for completion. Runs take minutes, so a
 // slow poll is enough and keeps the backend log quiet.
 const POLL_INTERVAL_MS = 15000;
+// The backend shows a 95% range only from this many tasks (stats.MIN_TASKS_FOR_CI).
+const MIN_TASKS_FOR_RANGE = 10;
 
 export default function RunButton({ onRunStart, onRunEnd }: Props) {
   const [isRunning, setIsRunning] = useState(false);
@@ -157,7 +159,8 @@ export default function RunButton({ onRunStart, onRunEnd }: Props) {
           <div className="max-h-full w-full max-w-md overflow-y-auto rounded-xl bg-gray-900 border border-gray-700 p-6 shadow-2xl">
             <h2 className="text-lg font-semibold text-white mb-1">Configure Run</h2>
             <p className="text-sm text-gray-400 mb-6">
-              Fewer reps and tasks = faster run. Good starting point: 1 rep, 2 tasks.
+              Fewer repetitions and tasks make a faster run. 1 repetition is enough to compare
+              models.
             </p>
 
             {/* Dataset: no default, the user has to pick one */}
@@ -235,6 +238,11 @@ export default function RunButton({ onRunStart, onRunEnd }: Props) {
                   <p className="text-xs text-gray-500 mt-1">
                     {plan.judge_calls} of them are graded by the local judge model.
                   </p>
+                  {plan.tasks < MIN_TASKS_FOR_RANGE && (
+                    <p className="text-xs text-amber-500/80 mt-1">
+                      With fewer than {MIN_TASKS_FOR_RANGE} tasks this run gets no 95% range.
+                    </p>
+                  )}
                 </>
               ) : (
                 <span className="text-gray-500">
