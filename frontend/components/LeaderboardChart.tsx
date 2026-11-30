@@ -4,6 +4,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  ErrorBar,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -19,16 +20,29 @@ export default function LeaderboardChart({ data }: Props) {
   // Only ranked models: the chart reads as a ranking, the table lists the rest greyed out.
   const chartData = data
     .filter((m) => m.ranked && m.overall_score !== null)
-    .map((m) => ({
-      name: m.name,
-      score: Number((m.overall_score ?? 0).toFixed(2)),
-    }));
+    .map((m) => {
+      const score = m.overall_score ?? 0;
+      return {
+        name: m.name,
+        score: Number(score.toFixed(2)),
+        // ErrorBar wants offsets from the bar top, not absolute bounds: [below, above].
+        // null draws no whisker (fewer than 10 tasks, or no range in the allrounder).
+        ci:
+          m.ci_low !== null && m.ci_high !== null
+            ? [Math.max(0, score - m.ci_low), Math.max(0, m.ci_high - score)]
+            : null,
+      };
+    });
 
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">
       <h2 className="mb-4 text-sm font-medium text-gray-400 uppercase tracking-wider">
         Overall Score
       </h2>
+      <p className="-mt-3 mb-3 text-xs text-gray-500">
+        Whiskers: 95% range for the mean if other, similar tasks of the same categories had been
+        asked; variation from the judge, prompt wording and model randomness is not included.
+      </p>
       <ResponsiveContainer width="100%" height={240}>
         <BarChart data={chartData} margin={{ top: 4, right: 16, left: 0, bottom: 4 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#374151" />
@@ -39,7 +53,9 @@ export default function LeaderboardChart({ data }: Props) {
             labelStyle={{ color: "#f3f4f6" }}
             itemStyle={{ color: "#818cf8" }}
           />
-          <Bar dataKey="score" fill="#6366f1" radius={[4, 4, 0, 0]} />
+          <Bar dataKey="score" fill="#6366f1" radius={[4, 4, 0, 0]}>
+            <ErrorBar dataKey="ci" width={6} strokeWidth={1.5} stroke="#d1d5db" direction="y" />
+          </Bar>
         </BarChart>
       </ResponsiveContainer>
     </div>

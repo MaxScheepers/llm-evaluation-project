@@ -5,6 +5,7 @@ Uses a temporary SQLite file, never the real eval.db.
 
 import sqlite3
 
+import numpy as np
 import pytest
 
 import database as db
@@ -624,3 +625,103 @@ def test_task_stats_count_only_comparable_runs(tmp_db):
     db.finish_run(failed, "failed")
     _add(failed, 0, 0.0, 100.0)
     assert db.get_task_stats()["t1"] == {"n_valid": 1, "avg_score": 4.0}
+
+
+# ---------------------------------------------------------------------------
+# Uncertainty: intervals and ranks
+# ---------------------------------------------------------------------------
+
+def _tasks(dataset, n, prefix=None):
+    """n tasks of `dataset` in two equally sized categories. Returns their ids."""
+    prefix = prefix or dataset
+    ids = [f"{prefix}{i}" for i in range(n)]
+    db.upsert_tasks([{**TASK_ROW, "id": t, "category": ("a", "b")[i % 2], "dataset": dataset}
+                     for i, t in enumerate(ids)])
+    return ids
+
+
+def _scored_run(dataset, scores_by_model, task_ids):
+    """A completed run of `dataset`; scores_by_model maps model id -> one score per task."""
+    run_id = db.create_run(dataset=dataset)
+    db.finish_run(run_id, "completed")
+    for model_id, scores in scores_by_model.items():
+        db.upsert_model(model_id, model_id, "groq", "cloud")
+        for task_id, sc in zip(task_ids, scores):
+            db.insert_result(run_id, model_id, task_id, 0, "ans", sc, 100.0)
+    return run_id
+
+
+def _varied(n, offset=0.0):
+    return [min(5.0, 1.0 + (i % 4) * 0.5 + offset) for i in range(n)]
+
+
+def test_leaderboard_rows_carry_the_uncertainty_fields(tmp_db):
+    ids = _tasks("basic", 12)
+    _scored_run("basic", {"m1": _varied(12)}, ids)
+    [row] = db.get_leaderboard("all", "basic")
+    assert row["n_tasks"] == 12
+    assert row["ci_low"] <= row["overall_score"] <= row["ci_high"]
+    assert row["ci_rough"] is True
+    assert row["rank"] == 1
+    assert "_samples" not in row
+
+
+def test_no_interval_below_ten_tasks(tmp_db):
+    ids = _tasks("basic", 9)
+    _scored_run("basic", {"m1": _varied(9)}, ids)
+    [row] = db.get_leaderboard("all", "basic")
+    assert (row["n_tasks"], row["ci_low"], row["ci_high"], row["ci_rough"]) == (9, None, None, False)
+
+
+def test_equal_models_share_a_rank_and_a_better_one_ranks_above(tmp_db):
+    ids = _tasks("basic", 20)
+    _scored_run("basic", {"m1": _varied(20), "m2": _varied(20), "m3": _varied(20, 2.0)}, ids)
+    ranks = {r["model_id"]: r["rank"] for r in db.get_leaderboard("all", "basic")}
+    assert ranks == {"m3": 1, "m1": 2, "m2": 2}
+
+
+def test_repetitions_are_averaged_per_task_before_resampling(tmp_db):
+    ids = _tasks("basic", 10)
+    run_id = _scored_run("basic", {"m1": _varied(10)}, ids)
+    for task_id in ids:  # a second repetition of every task
+        db.insert_result(run_id, "m1", task_id, 1, "ans", 5.0, 100.0)
+    [row] = db.get_leaderboard("all", "basic")
+    assert row["n_tasks"] == 10 and row["ci_low"] is not None
+
+
+def test_allrounder_has_interval_and_rank_with_enough_tasks_everywhere(tmp_db):
+    basic, hard = _tasks("basic", 10), _tasks("hard", 10, "h")
+    _scored_run("basic", {"m1": _varied(10), "m2": _varied(10, 2.0)}, basic)
+    _scored_run("hard", {"m1": _varied(10), "m2": _varied(10, 2.0)}, hard)
+    rows = {r["model_id"]: r for r in db.get_allrounder("all")}
+    assert rows["m2"]["rank"] == 1 and rows["m1"]["rank"] == 2
+    for r in rows.values():
+        assert r["ci_low"] <= r["overall_score"] <= r["ci_high"]
+        assert r["n_tasks"] == 20 and r["ci_rough"] is True
+        assert "_samples" not in r
+
+
+def test_allrounder_without_enough_tasks_in_a_dataset_has_no_interval_or_rank(tmp_db):
+    basic, hard = _tasks("basic", 10), _tasks("hard", 4, "h")
+    _scored_run("basic", {"m1": _varied(10)}, basic)
+    _scored_run("hard", {"m1": _varied(4)}, hard)
+    [row] = db.get_allrounder("all")
+    assert (row["ci_low"], row["ci_high"], row["rank"], row["ci_rough"]) == (None, None, None, False)
+    assert row["ranked"] is True
+
+
+def test_allrounder_samples_are_the_equal_weight_average_per_resample():
+    a, b = np.array([1.0, 2.0, 3.0]), np.array([3.0, 4.0, 5.0])
+    rows = [{"_samples": a}, {"_samples": b}]
+    assert db._allrounder_samples(rows, 2).tolist() == [2.0, 3.0, 4.0]
+    assert db._allrounder_samples(rows[:1], 2) is None  # a dataset is missing
+    assert db._allrounder_samples([{"_samples": a}, {"_samples": None}], 2) is None
+
+
+def test_allrounder_ranks_a_perfect_pass_fail_model(tmp_db):
+    basic, hard = _tasks("basic", 10), _tasks("hard", 10, "h")
+    _scored_run("basic", {"m1": _varied(10), "m2": [5.0] * 10}, basic)
+    _scored_run("hard", {"m1": _varied(10), "m2": [5.0] * 10}, hard)
+    rows = {r["model_id"]: r for r in db.get_allrounder("all")}
+    assert rows["m2"]["rank"] == 1 and rows["m2"]["ci_low"] is not None
+    assert rows["m1"]["rank"] == 2

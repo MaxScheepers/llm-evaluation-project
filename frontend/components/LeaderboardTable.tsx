@@ -14,8 +14,26 @@ const UNRANKED_HINT =
   "fewer than 90% of their answers are valid (judge errors excluded), or (allrounder) a " +
   "dataset is missing. Their average would only cover the tasks that worked.";
 
+const CI_NOTE =
+  "95% range for the mean if other, similar tasks of the same categories had been asked; " +
+  "variation from the judge, prompt wording and model randomness is not included.";
+
+const RANK_NOTE =
+  "A model's rank is 1 + the number of models that are clearly better on the shared tasks. " +
+  "Equal ranks (e.g. 2=) cannot be told apart.";
+
+const NO_ALLROUNDER_RANGE =
+  "No range and no rank: fewer than 10 tasks or missing in some dataset.";
+
 function fmt(n: number | null, decimals = 2) {
   return n === null ? "–" : n.toFixed(decimals);
+}
+
+/** "2", or "2=" when another ranked model has the same rank (a tie); "–" without a rank. */
+function rankLabel(row: ModelRow, data: ModelRow[]): string {
+  if (!row.ranked || row.rank === null) return "–";
+  const tied = data.some((other) => other !== row && other.ranked && other.rank === row.rank);
+  return tied ? `${row.rank}=` : String(row.rank);
 }
 
 export default function LeaderboardTable({ data, view, isRunning, onReset }: Props) {
@@ -42,7 +60,7 @@ export default function LeaderboardTable({ data, view, isRunning, onReset }: Pro
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-gray-800 text-gray-400 text-xs uppercase tracking-wider">
-            <th className="px-4 py-3 text-left">#</th>
+            <th className="px-4 py-3 text-left" title={RANK_NOTE}>#</th>
             <th className="px-4 py-3 text-left">Model</th>
             <th className="px-4 py-3 text-left">Type</th>
             <th className="px-4 py-3 text-right">Correctness</th>
@@ -50,7 +68,7 @@ export default function LeaderboardTable({ data, view, isRunning, onReset }: Pro
             <th className="px-4 py-3 text-right" title="Std of the score across repetitions (needs 3+). A determinism check, not part of the overall score.">Consistency σ</th>
             <th className="px-4 py-3 text-right" title="Valid results / all results. Only valid results enter the statistics.">Valid</th>
             {allrounder && <th className="px-4 py-3 text-right" title="Datasets the average covers">Datasets</th>}
-            <th className="px-4 py-3 text-right">Overall</th>
+            <th className="px-4 py-3 text-right" title={CI_NOTE}>Overall</th>
           </tr>
         </thead>
         <tbody>
@@ -61,7 +79,7 @@ export default function LeaderboardTable({ data, view, isRunning, onReset }: Pro
               </td>
             </tr>
           )}
-          {data.map((row, i) => (
+          {data.map((row) => (
             <tr
               key={row.model_id}
               className={`border-b border-gray-800 last:border-0 hover:bg-gray-800/50 transition-colors ${
@@ -69,8 +87,13 @@ export default function LeaderboardTable({ data, view, isRunning, onReset }: Pro
               }`}
               title={row.ranked ? undefined : UNRANKED_HINT}
             >
-              {/* Ranked rows come first (backend order), so i + 1 is the rank. */}
-              <td className="px-4 py-3 text-gray-500">{row.ranked ? i + 1 : "–"}</td>
+              {/* The backend ranks with uncertainty: models it cannot tell apart share a rank. */}
+              <td
+                className="px-4 py-3 text-gray-500"
+                title={allrounder && row.ranked && row.rank === null ? NO_ALLROUNDER_RANGE : undefined}
+              >
+                {rankLabel(row, data)}
+              </td>
               <td className="px-4 py-3">
                 <Link
                   href={`/models/${encodeURIComponent(row.model_id)}?${viewQuery(view)}`}
@@ -105,11 +128,39 @@ export default function LeaderboardTable({ data, view, isRunning, onReset }: Pro
               )}
               <td className="px-4 py-3 text-right font-semibold text-indigo-300">
                 {fmt(row.overall_score)}
+                {row.overall_score !== null && (
+                  <span
+                    className="ml-1 text-xs font-normal text-gray-500"
+                    title={
+                      row.ci_low !== null
+                        ? CI_NOTE
+                        : allrounder
+                          ? NO_ALLROUNDER_RANGE
+                          : "No range: fewer than 10 tasks."
+                    }
+                  >
+                    {row.ci_low !== null && row.ci_high !== null
+                      ? `[${row.ci_low.toFixed(2)}–${row.ci_high.toFixed(2)}]`
+                      : allrounder
+                        ? "no range"
+                        : "n<10"}
+                    {row.ci_low !== null && row.ci_rough && (
+                      <span className="ml-1 text-amber-500/80" title="Fewer than 20 tasks: the range is rough.">
+                        rough
+                      </span>
+                    )}
+                  </span>
+                )}
               </td>
             </tr>
           ))}
         </tbody>
       </table>
+      {data.length > 0 && (
+        <p className="border-t border-gray-800 px-4 py-2 text-xs text-gray-500">
+          [low–high]: {CI_NOTE} {RANK_NOTE}
+        </p>
+      )}
       {hasUnranked && (
         <p className="border-t border-gray-800 px-4 py-2 text-xs text-gray-500">
           Greyed-out models are not ranked: {UNRANKED_HINT}

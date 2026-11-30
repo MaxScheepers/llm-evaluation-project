@@ -43,6 +43,17 @@ export interface ModelRow {
   /** false when too many results failed (or, in the allrounder, a dataset is missing):
    *  the model is listed after the ranked ones and gets no rank number. */
   ranked: boolean;
+  /** Tasks with a valid score (after averaging runs and repetitions); allrounder: summed. */
+  n_tasks: number;
+  /** 95% bootstrap range of overall_score over tasks. null below 10 tasks
+   *  (allrounder: unless every dataset has a bootstrap range). */
+  ci_low: number | null;
+  ci_high: number | null;
+  /** true when the range rests on fewer than 20 tasks (in some dataset, for the allrounder). */
+  ci_rough: boolean;
+  /** 1 + number of models clearly better (paired bootstrap). Equal ranks are ties.
+   *  null for unranked models (and, in the allrounder, models without a range). */
+  rank: number | null;
   /** Allrounder only: how many datasets the average covers. */
   n_datasets?: number;
   n_datasets_total?: number;

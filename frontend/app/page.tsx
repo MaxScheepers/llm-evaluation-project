@@ -74,8 +74,9 @@ function Leaderboard() {
         <div>
           <h2 className="text-2xl font-bold">Leaderboard</h2>
           <p className="text-sm text-gray-400 mt-1">
-            Models ranked by overall score, which is the correctness (0–5). Consistency and
-            latency are shown for reference only.
+            Models ranked by overall score, which is the correctness (0–5). Models that cannot
+            be told apart share a rank (e.g. 2=). Consistency and latency are shown for
+            reference only.
           </p>
           <div className="mt-3 space-y-2">
             <ViewControls refreshKey={refreshKey} />

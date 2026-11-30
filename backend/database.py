@@ -9,6 +9,9 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Literal
 
+import numpy as np
+
+import stats
 from scoring import SCORING_VERSION
 
 # In the container __file__ is /app/database.py, so this resolves to /app/results/eval.db,
@@ -362,7 +365,17 @@ def get_leaderboard(scope: Scope = "all", dataset: str | None = None) -> list[di
     repetitions within one run, and only for runs with >= MIN_REPS_FOR_CONSISTENCY
     repetitions and tasks with >= 2 valid repetitions; otherwise it is None.
     The overall score is the correctness (see _overall_score).
+
+    Each row also carries its uncertainty (see stats.py): n_tasks, a 95% bootstrap
+    interval ci_low/ci_high (None below stats.MIN_TASKS_FOR_CI tasks), ci_rough (fewer
+    than stats.MIN_TASKS_FOR_FIRM_CI tasks) and rank, where models that cannot be told
+    apart share a rank. The sort order is unchanged: ranked first, then by overall score.
     """
+    return _without_samples(_leaderboard(scope, dataset))
+
+
+def _leaderboard(scope: Scope, dataset: str | None) -> list[dict[str, Any]]:
+    """get_leaderboard, with each row's bootstrap means under _samples (for the allrounder)."""
     scope_sql, params = _scope_filter(scope, dataset)
     query = f"""
         WITH base AS (
@@ -430,7 +443,67 @@ def get_leaderboard(scope: Scope = "all", dataset: str | None = None) -> list[di
     for r in rows:
         r["overall_score"] = _overall_score(r)
         r["ranked"] = _has_enough_valid(r)
+    _add_uncertainty(rows, scope, dataset)
     return _sort_ranked(rows)
+
+
+def _task_scores(scope: Scope, dataset: str | None) -> list[dict[str, Any]]:
+    """
+    Per (model, task) of a board: the score averaged over runs and repetitions (the same
+    unit as per_task in get_leaderboard) and the task's category. Tasks missing from the
+    tasks table get an empty category, so they still count, as in the leaderboard.
+    """
+    scope_sql, params = _scope_filter(scope, dataset)
+    query = f"""
+        SELECT r.model_id, r.task_id, COALESCE(t.category, '') AS category,
+               AVG(r.correctness_score) AS score
+        FROM results r
+        LEFT JOIN tasks t ON t.id = r.task_id
+        WHERE r.status = 'ok' AND r.correctness_score IS NOT NULL {scope_sql}
+        GROUP BY r.model_id, r.task_id
+    """
+    with get_connection() as conn:
+        return [dict(r) for r in conn.execute(query, params)]
+
+
+def _add_uncertainty(rows: list[dict[str, Any]], scope: Scope, dataset: str | None) -> None:
+    """
+    Add n_tasks, ci_low, ci_high, ci_rough and rank to every row (see stats.py), plus
+    the private key _samples (bootstrap means, or None) that get_allrounder needs.
+    Only ranked models take part in the ranking; the others keep rank None.
+    """
+    scores = _task_scores(scope, dataset)
+    category = {s["task_id"]: s["category"] for s in scores}
+    # Sorted, so the index sets do not depend on the order SQLite returns rows in.
+    task_ids = sorted(category, key=lambda t: (category[t], t))
+    column = {t: i for i, t in enumerate(task_ids)}
+    row_of = {r["model_id"]: i for i, r in enumerate(rows)}
+
+    matrix = np.full((len(rows), len(task_ids)), np.nan)
+    for s in scores:
+        if s["model_id"] in row_of:
+            matrix[row_of[s["model_id"]], column[s["task_id"]]] = s["score"]
+
+    board = stats.analyse_board(
+        matrix, [category[t] for t in task_ids], [r["ranked"] for r in rows],
+        seed=stats.board_seed(dataset),
+    )
+    for r, b in zip(rows, board):
+        r["n_tasks"] = b["n_tasks"]
+        r["ci_low"] = _round(b["ci_low"])
+        r["ci_high"] = _round(b["ci_high"])
+        r["ci_rough"] = b["ci_rough"]
+        r["rank"] = b["rank"]
+        r["_samples"] = b["samples"]
+
+
+def _round(value: float | None) -> float | None:
+    return round(value, 3) if value is not None else None
+
+
+def _without_samples(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rows as the API returns them: without the bootstrap means (internal, not JSON)."""
+    return [{k: v for k, v in r.items() if k != "_samples"} for r in rows]
 
 
 def _has_enough_valid(row: dict[str, Any]) -> bool:
@@ -520,11 +593,19 @@ def get_allrounder(scope: Scope = "all") -> list[dict[str, Any]]:
     The overall score is the averaged correctness, as in the leaderboard. Consistency is
     averaged only if the model has it in every dataset. A model is ranked only if it has
     results in every dataset and enough valid results in each.
+
+    Uncertainty: the b-th allrounder mean of a model is the average of its b-th
+    per-dataset bootstrap means (each dataset keeps its own shared index sets, so the
+    comparison stays paired); ci and rank come from these as in the leaderboard. A model
+    gets them only if it has bootstrap means in every dataset (stats.MIN_TASKS_FOR_CI
+    tasks each; pass/fail models have them too, Wilson only changes the shown range);
+    otherwise ci and rank are None and it is
+    listed in score order without a rank number. ci_rough is set if any dataset is rough.
     """
     if scope not in ("all", "last"):
         raise ValueError(f"Allrounder needs scope 'all' or 'last', got {scope!r}")
 
-    boards = [rows for rows in (get_leaderboard(scope, d) for d in _datasets_with_results()) if rows]
+    boards = [rows for rows in (_leaderboard(scope, d) for d in _datasets_with_results()) if rows]
     by_model: dict[str, list[dict[str, Any]]] = {}
     for rows in boards:
         for row in rows:
@@ -539,6 +620,7 @@ def get_allrounder(scope: Scope = "all") -> list[dict[str, Any]]:
         return len(rs) == len(boards) and all(r["consistency_std"] is not None for r in rs)
 
     result = []
+    samples: list[np.ndarray | None] = []
     for model_id, rs in by_model.items():
         stds = [r["consistency_std"] for r in rs]
         row = {
@@ -555,10 +637,27 @@ def get_allrounder(scope: Scope = "all") -> list[dict[str, Any]]:
             "n_datasets": len(rs),
             "n_datasets_total": len(boards),
             "ranked": len(rs) == len(boards) and all(r["ranked"] for r in rs),
+            "n_tasks": sum(r["n_tasks"] for r in rs),
+            "ci_rough": any(r["ci_rough"] for r in rs),
         }
         row["overall_score"] = _overall_score(row)
         result.append(row)
+        samples.append(_allrounder_samples(rs, len(boards)))
+
+    uncertainty = stats.analyse_allrounder(samples, [r["ranked"] for r in result])
+    for row, u in zip(result, uncertainty):
+        row["ci_low"], row["ci_high"], row["rank"] = _round(u["ci_low"]), _round(u["ci_high"]), u["rank"]
+        if row["ci_low"] is None:
+            row["ci_rough"] = False
     return _sort_ranked(result)
+
+
+def _allrounder_samples(rs: list[dict[str, Any]], n_boards: int) -> np.ndarray | None:
+    """Equal-weight average of the per-dataset bootstrap means; None if any is missing."""
+    per_dataset = [r["_samples"] for r in rs]
+    if len(rs) < n_boards or any(s is None for s in per_dataset):
+        return None
+    return np.mean(np.stack(per_dataset), axis=0)
 
 
 # ---------------------------------------------------------------------------
