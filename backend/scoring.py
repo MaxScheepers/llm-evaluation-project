@@ -185,8 +185,8 @@ def embedding_similarity(reference: str, model_answer: str) -> float:
 # LLM-as-judge (local Ollama)
 # ---------------------------------------------------------------------------
 
-# Local Ollama model used as judge. Must NOT be one of the models under test
-# (a model family judging itself is biased). Pull with: ollama pull qwen2.5:7b
+# Local Ollama model used as judge. It should not be one of the models under test, so
+# that no model grades itself. Pull with: ollama pull qwen2.5:7b
 JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "qwen2.5:7b")
 
 # Covers loading the judge model into memory plus generation.

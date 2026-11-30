@@ -8,10 +8,12 @@ Endpoints:
   POST /run                 — trigger a full evaluation run on one dataset (background task)
   GET  /run/plan            — what a run would do
   POST /run/cancel          — cancel the currently running evaluation
+  DELETE /results           — delete all results and runs
   GET  /results             — leaderboard of one dataset, or the allrounder over all datasets
   GET  /results/{model_id}  — detailed results for one model
   GET  /runs                — list all evaluation runs with status
   GET  /runs/{run_id}       — one run with every single result
+  GET  /health              — liveness check
 """
 
 import asyncio

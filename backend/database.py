@@ -27,8 +27,8 @@ MIN_VALID_SHARE = 0.9
 # Dataset that tasks and runs belong to when none is given (and for rows from before datasets existed).
 DEFAULT_DATASET = "basic"
 
-# "all": every run together.  "last": the most recent completed run.
-# An int: exactly that run.
+# "all": every comparable run together.  "last": the newest comparable run.
+# An int: exactly that run, comparable or not.
 Scope = Literal["all", "last"] | int
 
 
@@ -81,7 +81,7 @@ def init_db() -> None:
                 run_id             INTEGER NOT NULL REFERENCES runs(id),
                 model_id           TEXT NOT NULL REFERENCES models(id),
                 task_id            TEXT NOT NULL REFERENCES tasks(id),
-                run_index          INTEGER NOT NULL,  -- 0, 1, 2 for three repetitions
+                run_index          INTEGER NOT NULL,  -- repetition, counted from 0
                 model_answer       TEXT,
                 correctness_score  REAL,
                 latency_ms         REAL,

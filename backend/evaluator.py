@@ -4,7 +4,7 @@ Orchestrates a full evaluation run across all models and tasks.
 Flow:
   1. Load the chosen dataset from data/datasets/<name>.json and upsert all datasets into DB.
   2. Register all models in DB.
-  3. For each model × task × run_index (0, 1, 2):
+  3. For each model × task × repetition, concurrently within the provider limits:
        - Call model.generate(prompt)
        - Score the answer
        - Persist the result
