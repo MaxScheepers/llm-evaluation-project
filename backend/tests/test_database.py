@@ -376,35 +376,46 @@ def test_allrounder_weights_datasets_equally(tmp_db):
     # basic has three results (avg 5.0), hard has one (2.0). Pooled would give 4.25.
     _dataset_run("basic", [5.0, 5.0, 5.0])
     _dataset_run("hard", [2.0], task_id="h1")
-    row = db.get_allrounder("all")[0]
+    row = db.get_allrounder()[0]
     assert row["correctness"] == pytest.approx(3.5)  # (5.0 + 2.0) / 2
     assert row["overall_score"] == pytest.approx(3.5)
     assert (row["n_datasets"], row["n_datasets_total"]) == (2, 2)
 
 
-def test_allrounder_last_uses_the_last_run_per_dataset(tmp_db):
+def test_last_run_leaderboard_is_only_the_newest_run_of_any_dataset(tmp_db):
     db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
     _dataset_run("basic", [1.0])
-    _dataset_run("basic", [5.0])
     _dataset_run("hard", [3.0], task_id="h1")
-    assert db.get_allrounder("last")[0]["correctness"] == pytest.approx(4.0)  # (5 + 3) / 2
+    newest = _dataset_run("basic", [5.0])
+    row = db.get_last_run_leaderboard()[0]
+    assert (row["correctness"], row["n_total"]) == (5.0, 1)
+    assert db.get_last_run_leaderboard() == db.get_leaderboard(newest, "basic")
+    detail = db.get_model_detail("m1", "last")
+    assert [r["run_id"] for r in detail["task_results"]] == [newest]
+
+
+def test_last_run_leaderboard_skips_unfinished_runs(tmp_db):
+    db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
+    _dataset_run("hard", [3.0], task_id="h1")
+    _dataset_run("basic", [5.0], status="failed")
+    _dataset_run("basic", [1.0], status="running")
+    assert db.get_last_run_leaderboard()[0]["correctness"] == 3.0
+
+
+def test_last_run_leaderboard_is_empty_without_a_comparable_run(tmp_db):
+    assert db.get_last_run_leaderboard() == []
 
 
 def test_allrounder_consistency_needs_every_dataset(tmp_db):
     db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
     _dataset_run("basic", [4.0, 5.0, 3.0], reps=3)  # has consistency
     _dataset_run("hard", [2.0], reps=1, task_id="h1")  # has none
-    row = db.get_allrounder("all")[0]
+    row = db.get_allrounder()[0]
     assert row["consistency_std"] is None
 
 
-def test_allrounder_rejects_a_run_id_scope(tmp_db):
-    with pytest.raises(ValueError):
-        db.get_allrounder(1)
-
-
 def test_allrounder_is_empty_without_results(tmp_db):
-    assert db.get_allrounder("all") == []
+    assert db.get_allrounder() == []
 
 
 def test_model_detail_can_be_limited_to_a_dataset(tmp_db):
@@ -525,7 +536,7 @@ def test_allrounder_consistency_needs_every_dataset_and_is_not_scored(tmp_db):
     db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
     _dataset_run("basic", [4.0, 4.0, 4.0], reps=3)
     _dataset_run("hard", [2.0], task_id="h1")
-    row = db.get_allrounder("all")[0]
+    row = db.get_allrounder()[0]
     assert row["consistency_std"] is None  # hard has none
     assert row["overall_score"] == pytest.approx(3.0)
 
@@ -534,7 +545,7 @@ def test_allrounder_overall_is_the_correctness_even_with_consistency(tmp_db):
     db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
     _dataset_run("basic", [4.0, 4.0, 4.0], reps=3)          # std 0
     _dataset_run("hard", [2.0, 2.0, 2.0], reps=3, task_id="h1")  # std 0
-    row = db.get_allrounder("all")[0]
+    row = db.get_allrounder()[0]
     assert row["consistency_std"] == pytest.approx(0.0)
     assert row["overall_score"] == pytest.approx(3.0)
 
@@ -545,7 +556,7 @@ def test_allrounder_model_missing_a_dataset_is_not_ranked(tmp_db):
     _dataset_run("basic", [5.0])                              # m1: basic only
     _dataset_run("basic", [3.0], model_id="m2")               # m2: both datasets
     _dataset_run("hard", [3.0], task_id="h1", model_id="m2")
-    rows = db.get_allrounder("all")
+    rows = db.get_allrounder()
     assert [(r["model_id"], r["ranked"]) for r in rows] == [("m2", True), ("m1", False)]
 
 
@@ -693,7 +704,7 @@ def test_allrounder_has_interval_and_rank_with_enough_tasks_everywhere(tmp_db):
     basic, hard = _tasks("basic", 10), _tasks("hard", 10, "h")
     _scored_run("basic", {"m1": _varied(10), "m2": _varied(10, 2.0)}, basic)
     _scored_run("hard", {"m1": _varied(10), "m2": _varied(10, 2.0)}, hard)
-    rows = {r["model_id"]: r for r in db.get_allrounder("all")}
+    rows = {r["model_id"]: r for r in db.get_allrounder()}
     assert rows["m2"]["rank"] == 1 and rows["m1"]["rank"] == 2
     for r in rows.values():
         assert r["ci_low"] <= r["overall_score"] <= r["ci_high"]
@@ -705,7 +716,7 @@ def test_allrounder_without_enough_tasks_in_a_dataset_has_no_interval_or_rank(tm
     basic, hard = _tasks("basic", 10), _tasks("hard", 4, "h")
     _scored_run("basic", {"m1": _varied(10)}, basic)
     _scored_run("hard", {"m1": _varied(4)}, hard)
-    [row] = db.get_allrounder("all")
+    [row] = db.get_allrounder()
     assert (row["ci_low"], row["ci_high"], row["rank"], row["ci_rough"]) == (None, None, None, False)
     assert row["ranked"] is True
 
@@ -722,7 +733,7 @@ def test_allrounder_ranks_a_perfect_pass_fail_model(tmp_db):
     basic, hard = _tasks("basic", 10), _tasks("hard", 10, "h")
     _scored_run("basic", {"m1": _varied(10), "m2": [5.0] * 10}, basic)
     _scored_run("hard", {"m1": _varied(10), "m2": [5.0] * 10}, hard)
-    rows = {r["model_id"]: r for r in db.get_allrounder("all")}
+    rows = {r["model_id"]: r for r in db.get_allrounder()}
     assert rows["m2"]["rank"] == 1 and rows["m2"]["ci_low"] is not None
     assert rows["m1"]["rank"] == 2
 

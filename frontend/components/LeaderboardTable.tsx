@@ -45,7 +45,8 @@ export default function LeaderboardTable({
   onReset,
   emptyMessage = "No results yet. Run an evaluation to get started.",
 }: Props) {
-  const allrounder = view.dataset === null;
+  // "Last Run" has no dataset either, but is a single run.
+  const allrounder = view.dataset === null && view.scope === "all";
   const hasUnranked = data.some((row) => !row.ranked);
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 overflow-hidden">

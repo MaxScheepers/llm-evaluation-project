@@ -199,15 +199,16 @@ async def get_leaderboard(
     run: int | None = Query(default=None, ge=1),
 ) -> list[dict[str, Any]]:
     """
-    Leaderboard of one dataset. Without a dataset: the allrounder, which averages the
-    datasets with equal weight (scope all or last only; a single run has one dataset).
+    Leaderboard of one dataset. Without a dataset: scope "last" is the latest run of any
+    dataset; scope "all" is the allrounder, which averages the datasets with equal weight.
+    A single run needs its dataset.
     """
     if dataset is not None:
         _require_dataset(dataset)
         return db.get_leaderboard(_resolve_scope(scope, run), dataset)
     if run is not None:
         raise HTTPException(status_code=422, detail="A single run needs a dataset (it belongs to one).")
-    return db.get_allrounder(scope)
+    return db.get_last_run_leaderboard() if scope == "last" else db.get_allrounder()
 
 
 @app.get("/results/{model_id:path}", response_model=dict[str, Any])

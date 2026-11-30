@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * What the statistics are built from: the last run or all runs (both over all datasets),
- * one chosen run, or all runs of one chosen dataset.
+ * What the statistics are built from: the last run (whatever its dataset), all runs over
+ * all datasets, one chosen run, or all runs of one chosen dataset.
  */
 export type ViewMode = "last" | "all" | "single" | "dataset";
 

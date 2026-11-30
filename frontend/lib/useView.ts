@@ -6,7 +6,7 @@ import { Scope, View, viewQuery } from "@/lib/api";
 
 /**
  * The view (dataset, scope, run) lives in the URL, so a reload and links keep it.
- * Defaults: allrounder (no dataset), scope = last run.
+ * Defaults: no dataset, scope = last run.
  * A dataset without a run always means all runs of that dataset.
  */
 export function useView(): [View, (change: Partial<View>) => void] {

@@ -27,7 +27,7 @@ MIN_VALID_SHARE = 0.9
 # Dataset that tasks and runs belong to when none is given (and for rows from before datasets existed).
 DEFAULT_DATASET = "basic"
 
-# "all": every run together.  "last": the most recent completed run (per dataset).
+# "all": every run together.  "last": the most recent completed run.
 # An int: exactly that run.
 Scope = Literal["all", "last"] | int
 
@@ -334,8 +334,8 @@ def _scope_filter(scope: Scope, dataset: str | None = None) -> tuple[str, dict[s
     SQL fragment (results alias r) and named parameters that restrict results to a dataset
     and a scope. The fragment is never built from user text; values go in as parameters.
 
-    Scope "all" is every completed run. Scope "last" is the latest completed run of the
-    dataset, or, without a dataset, the latest completed run of every dataset. Both count
+    Scope "all" is every completed run. Scope "last" is exactly one run: the latest
+    completed one of the dataset, or, without a dataset, the latest of all. Both count
     only runs scored with the current formulas (SCORING_VERSION): scores of different
     versions are on different scales. A run id selects that run whatever its status and
     version, so an old or failed run can still be inspected.
@@ -353,7 +353,7 @@ def _scope_filter(scope: Scope, dataset: str | None = None) -> tuple[str, dict[s
         if dataset is not None:
             sql += f" AND r.run_id = (SELECT MAX(id) FROM runs WHERE {_COMPARABLE_RUN} AND dataset = :dataset)"
         else:
-            sql += f" AND r.run_id IN (SELECT MAX(id) FROM runs WHERE {_COMPARABLE_RUN} GROUP BY dataset)"
+            sql += f" AND r.run_id = (SELECT MAX(id) FROM runs WHERE {_COMPARABLE_RUN})"
     elif isinstance(scope, int) and not isinstance(scope, bool):
         sql += " AND r.run_id = :scope_run"
         params["scope_run"] = scope
@@ -393,6 +393,19 @@ def get_leaderboard(scope: Scope = "all", dataset: str | None = None) -> list[di
     apart share a rank. The sort order is unchanged: ranked first, then by overall score.
     """
     return _without_samples(_leaderboard(scope, dataset))
+
+
+def get_last_run_leaderboard() -> list[dict[str, Any]]:
+    """
+    The leaderboard of the latest comparable run, whatever its dataset. It is the same
+    board that scope "last" gives for that run's dataset.
+    """
+    with get_connection() as conn:
+        row = conn.execute(
+            f"SELECT dataset FROM runs WHERE {_COMPARABLE_RUN} ORDER BY id DESC LIMIT 1",
+            {"scoring_version": SCORING_VERSION},
+        ).fetchone()
+    return get_leaderboard("last", row["dataset"]) if row else []
 
 
 def _leaderboard(scope: Scope, dataset: str | None) -> list[dict[str, Any]]:
@@ -605,13 +618,14 @@ def _datasets_with_results() -> list[str]:
     return [r["dataset"] for r in rows]
 
 
-def get_allrounder(scope: Scope = "all") -> list[dict[str, Any]]:
+def get_allrounder() -> list[dict[str, Any]]:
     """
     How good a model is across datasets: the leaderboard of every dataset is computed
     on its own, then each model's values are averaged with equal weight per dataset.
     A dataset with many tasks does not outweigh one with few.
 
-    scope is "all" or "last" (a single run belongs to one dataset, so it has no allrounder).
+    It covers all comparable runs. A single run, the last one included, belongs to one
+    dataset, so it has no allrounder.
     The overall score is the averaged correctness, as in the leaderboard. Consistency is
     averaged only if the model has it in every dataset. A model is ranked only if it has
     results in every dataset and enough valid results in each.
@@ -624,10 +638,7 @@ def get_allrounder(scope: Scope = "all") -> list[dict[str, Any]]:
     otherwise ci and rank are None and it is
     listed in score order without a rank number. ci_rough is set if any dataset is rough.
     """
-    if scope not in ("all", "last"):
-        raise ValueError(f"Allrounder needs scope 'all' or 'last', got {scope!r}")
-
-    boards = [rows for rows in (_leaderboard(scope, d) for d in _datasets_with_results()) if rows]
+    boards = [rows for rows in (_leaderboard("all", d) for d in _datasets_with_results()) if rows]
     by_model: dict[str, list[dict[str, Any]]] = {}
     for rows in boards:
         for row in rows:

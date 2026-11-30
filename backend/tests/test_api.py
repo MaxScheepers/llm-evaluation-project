@@ -86,6 +86,12 @@ def test_leaderboard_without_dataset_is_the_allrounder(client):
     assert rows[0]["n_datasets"] == 2
 
 
+def test_leaderboard_last_without_dataset_is_only_the_newest_run(client):
+    rows = client.get("/results?scope=last").json()
+    assert rows[0]["correctness"] == 2.0  # the "hard" run is the newest
+    assert "n_datasets" not in rows[0]
+
+
 def test_leaderboard_for_a_single_run(client):
     assert client.get("/results?dataset=basic&run=1").json()[0]["correctness"] == 4.0
 

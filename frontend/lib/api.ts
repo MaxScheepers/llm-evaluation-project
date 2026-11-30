@@ -5,7 +5,7 @@ export type Scope = "last" | "all";
 
 /**
  * What the leaderboard and the model pages show.
- * dataset null = the allrounder over all datasets. run set = exactly that run
+ * dataset null = the last run (scope "last") or the allrounder (scope "all"). run set = exactly that run
  * (then scope is ignored; a single run always belongs to one dataset).
  */
 export interface View {

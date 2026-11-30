@@ -13,9 +13,9 @@ const plural = (n: number) => `${n} rep${n === 1 ? "" : "s"}`;
 /** One line under the controls: which data the table is built from. */
 function describeView(view: ReturnType<typeof useView>[0], runs: Run[]): string {
   if (view.dataset === null) {
-    return view.scope === "last"
-      ? "Allrounder: the last run of every dataset, datasets weighted equally"
-      : "Allrounder: all runs of every dataset, datasets weighted equally";
+    if (view.scope === "all") return "Allrounder: all runs of every dataset, datasets weighted equally";
+    const last = runs.find((r) => r.comparable); // the run list is newest first
+    return last ? `Run #${last.id} · ${last.dataset} · ${plural(last.repetitions)}` : "No comparable run yet";
   }
   const ofDataset = runs.filter((r) => r.dataset === view.dataset);
   if (view.run !== null) {
