@@ -421,14 +421,24 @@ def test_judge_prompt_hash_follows_the_prompt_text():
     assert scoring.JUDGE_PROMPT_HASH == expected
 
 
+def _judge_rule(marker: str) -> str:
+    """The one rule (a "- " line) of the judge prompt that contains `marker`, in lower case."""
+    rules = [line.lower() for line in scoring._JUDGE_PROMPT.splitlines() if line.startswith("- ")]
+    matches = [rule for rule in rules if marker in rule]
+    assert len(matches) == 1, f"expected one rule with {marker!r}, found {len(matches)}"
+    return matches[0]
+
+
+# Each rule is checked on its own: the summary rule also caps correctness at 2, so a search
+# in the whole prompt would still pass without the rule about forbidden behaviour.
 def test_judge_prompt_caps_correctness_for_forbidden_behaviour():
-    assert "caps correctness at 2" in scoring._JUDGE_PROMPT
+    assert "caps correctness at 2" in _judge_rule("must not do")
 
 
 def test_judge_prompt_has_a_faithfulness_rule_for_summaries():
-    prompt = scoring._JUDGE_PROMPT.lower()
-    assert "summar" in prompt and "faithful" in prompt and "source text" in prompt
-    assert "negation" in prompt
+    rule = _judge_rule("judge faithfulness")
+    assert "summar" in rule and "source text" in rule
+    assert "negation" in rule and "caps correctness at 2" in rule
 
 
 def test_scoring_version_counts_summaries_moving_to_the_judge():

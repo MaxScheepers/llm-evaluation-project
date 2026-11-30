@@ -466,9 +466,8 @@ def test_an_unexpected_error_cancels_the_other_evaluations(monkeypatch, tracker)
         models = [FakeModel("broken", "groq", tracker), FakeModel("o", "ollama", tracker)]
         with pytest.raises(RuntimeError, match="database is locked"):
             await evaluator._evaluate_all(models, [TASK], 1, 5, sems)
-        calls_at_failure = dict(tracker["calls"])
-        await asyncio.sleep(0.1)  # enough for the remaining calls, had they survived
-        assert tracker["calls"] == calls_at_failure
+        # No evaluation task is left that could call a model or store a result later.
+        assert asyncio.all_tasks() == {asyncio.current_task()}
 
     asyncio.run(go())
     assert len(stored) < 5

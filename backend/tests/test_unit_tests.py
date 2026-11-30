@@ -348,7 +348,7 @@ def _gone(pid: int, within: float = 2.0) -> bool:
     return False
 
 
-def test_cancelling_the_scoring_kills_the_child(monkeypatch):
+def test_cancelling_the_scoring_kills_the_child(monkeypatch, tmp_path):
     procs = []
     real_exec = scoring.asyncio.create_subprocess_exec
 
@@ -359,9 +359,17 @@ def test_cancelling_the_scoring_kills_the_child(monkeypatch):
 
     monkeypatch.setattr(scoring.asyncio, "create_subprocess_exec", recording_exec)
 
+    # The child writes this file right before its endless loop, so the cancel cannot come
+    # too early on a slow machine.
+    looping = tmp_path / "looping"
+    answer = CORRECT + f"open({str(looping)!r}, 'w').close()\nwhile True:\n    pass\n"
+
     async def go():
-        task = asyncio.create_task(scoring.run_unit_tests(CORRECT + "while True:\n    pass\n", AVERAGE_TESTS))
-        await asyncio.sleep(0.5)  # the child is in its loop now
+        task = asyncio.create_task(scoring.run_unit_tests(answer, AVERAGE_TESTS))
+        deadline = time.monotonic() + 4.0
+        while not looping.exists():
+            assert time.monotonic() < deadline and not task.done(), "the child never reached its loop"
+            await asyncio.sleep(0.01)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
