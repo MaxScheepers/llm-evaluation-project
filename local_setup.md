@@ -84,8 +84,9 @@ Which models are tested:
 | `qwen/qwen3.8-27b` | Groq (cloud) | `GROQ_API_KEY` |
 | `allam-2-7b` | Groq (cloud) | `GROQ_API_KEY` |
 
-The model list is defined in `backend/models.py` (`build_default_models`). Groq retires models from
-time to time, so check the IDs against Groq's model list if a Groq model fails.
+The model list is defined in `backend/config.py` (`OLLAMA_MODELS` and `GROQ_MODELS`), next to the
+other backend settings. Groq retires models from time to time, so check the IDs against Groq's model
+list if a Groq model fails.
 
 > If an Ollama model is missing, the run does not skip it. Each task of that model is stored as an
 > error and does not count in the statistics. Pull the models first.
