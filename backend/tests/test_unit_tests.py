@@ -461,3 +461,84 @@ def test_huge_exception_message_does_not_hide_the_result():
 def test_unfenced_code_followed_by_long_prose_is_extracted():
     prose = "".join(f"Note {i}: this explains the function in words.\n" for i in range(100))
     assert _run(CORRECT + "\n" + prose).score == 5.0
+
+
+# ---------------------------------------------------------------------------
+# Reading the stored result back: which test passed
+# ---------------------------------------------------------------------------
+
+def _stored(answer: str, tests: list[str]) -> tuple[float, str | None]:
+    """Score and note of an answer, as the evaluator stores them."""
+    outcome = asyncio.run(scoring.run_unit_tests(answer, tests))
+    return scoring.unit_test_score(outcome), None if outcome.passed == outcome.total else outcome.summary
+
+
+def test_cases_of_a_full_pass():
+    cases = scoring.unit_test_cases(["assert 1", "assert 2"], 5.0, None)
+    assert cases == [{"test": "assert 1", "passed": True, "error": None},
+                     {"test": "assert 2", "passed": True, "error": None}]
+
+
+def test_cases_name_exactly_the_failed_tests():
+    # Errors with "; " and brackets, and a failed test that repeats a passed one's start.
+    tests = [
+        "assert f(1) == 1",
+        "assert f(2) == 0, 'a; b (c)'",
+        "assert f(1) == 1 and f(3) == 0",
+        "assert f(4) == 4",
+        "assert f(5) == 0",
+    ]
+    score, note = _stored("def f(x):\n    return x\n", tests)
+    cases = scoring.unit_test_cases(tests, score, note)
+    assert [c["passed"] for c in cases] == [True, False, False, True, False]
+    assert cases[1]["error"] == "AssertionError: a; b (c)"
+    assert cases[2]["error"] == cases[4]["error"] == "AssertionError"
+
+
+def test_cases_with_long_tests_are_matched_despite_clipping():
+    tests = [f"assert f({'1, ' * 150}) == 0", "assert True"]
+    score, note = _stored("def f(*a):\n    return 1\n", tests)
+    assert [c["passed"] for c in scoring.unit_test_cases(tests, score, note)] == [False, True]
+
+
+def test_cases_of_code_that_does_not_load_all_carry_the_reason():
+    tests = ["assert f() == 1", "assert f() != 2"]
+    score, note = _stored("def f(:\n", tests)
+    cases = scoring.unit_test_cases(tests, score, note)
+    assert [c["passed"] for c in cases] == [False, False]
+    assert all(c["error"].startswith("code failed to load: SyntaxError") for c in cases)
+
+
+# The second call returns 2: of two equal asserts, the first passes and the second fails.
+COUNTER = "calls = []\ndef f():\n    calls.append(1)\n    return len(calls)\n"
+
+
+@pytest.mark.parametrize("answer, tests", [
+    # Equal tests: the note cannot say which of the two failed.
+    (COUNTER, ["assert f() == 1", "assert f() == 1"]),
+    # Equal once clipped.
+    (COUNTER, [f"assert f() == 1, '{'x' * 300}{end}'" for end in "ab"]),
+    # Equal once whitespace is collapsed.
+    (COUNTER, ["assert f() == 1", "assert f()  == 1"]),
+    # The error of the failed test contains the entry of the passed one.
+    ("def f(x):\n    return x\n", ["assert f(1) == 1", "assert f(2) == 0, 'x; assert f(1) == 1 (y'"]),
+])
+def test_cases_are_not_guessed_when_the_note_is_ambiguous(answer, tests):
+    score, note = _stored(answer, tests)
+    assert score == 2.5  # the first test passed, the second failed
+    assert scoring.unit_test_cases(tests, score, note) is None
+
+
+def test_cases_are_not_guessed_when_entries_are_out_of_test_order():
+    note = "0/2 tests passed; failed: assert b (x); assert a (y)"
+    assert scoring.unit_test_cases(["assert a", "assert b"], 0.0, note) is None
+
+
+@pytest.mark.parametrize("score, note", [
+    (2.5, None),                                              # no note, but not a full pass
+    (2.5, "1/3 tests passed; failed: assert 2 (x)"),          # scored with other tests
+    (2.5, "1/2 tests passed; failed: assert 9 (x)"),          # names an unknown test
+    (2.5, "something else"),
+])
+def test_cases_are_not_guessed_when_the_data_does_not_fit(score, note):
+    assert scoring.unit_test_cases(["assert 1", "assert 2"], score, note) is None

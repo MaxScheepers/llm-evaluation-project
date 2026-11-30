@@ -658,3 +658,28 @@ def test_runs_say_whether_they_are_comparable(tmp_db):
     flags = {r["id"]: r["comparable"] for r in db.list_runs()}
     assert flags == {tmp_db: True, old: False, failed: False, running: False}
     assert db.get_run(tmp_db)["comparable"] is True
+
+
+def test_unit_test_results_are_reported_per_test(tmp_db):
+    task = {"id": "c1", "category": "code", "prompt": "p", "reference_answer": "r",
+            "scoring_method": "unit_tests", "tests": ["assert a", "assert b"]}
+    db.upsert_tasks([task])
+    db.upsert_model("m1", "m1", "ollama", "local")
+    run_id = db.create_run(dataset="basic")
+    db.insert_result(run_id, "m1", "c1", 0, "a", 2.5, 1.0, task_hash=db.task_hash(task),
+                     error_message="1/2 tests passed; failed: assert b (AssertionError)")
+    db.insert_result(run_id, "m1", "t1", 0, "a", 4.0, 1.0)
+    db.finish_run(run_id, "completed")
+
+    by_task = {r["task_id"]: r for r in db.get_run_results(run_id)}
+    assert by_task["t1"]["unit_tests"] is None  # not a code task
+    assert by_task["c1"]["unit_tests"] == [
+        {"test": "assert a", "passed": True, "error": None},
+        {"test": "assert b", "passed": False, "error": "AssertionError"},
+    ]
+    assert "tests" not in by_task["c1"]
+
+    # After an edit the current tests are not the ones that ran.
+    db.upsert_tasks([{**task, "tests": ["assert a", "assert c"]}])
+    changed = next(r for r in leaderboard.get_model_detail("m1")["task_results"] if r["task_id"] == "c1")
+    assert changed["task_changed"] is True and changed["unit_tests"] is None

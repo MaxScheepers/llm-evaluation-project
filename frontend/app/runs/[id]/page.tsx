@@ -9,6 +9,7 @@ import { useToggleSet } from "@/lib/useToggleSet";
 import { LoadError, SELECT } from "@/components/ui";
 import { downloadRunCsv, downloadRunJson } from "@/lib/export";
 import ResultCard, { STATUS_STYLE } from "@/components/ResultCard";
+import TestCount from "@/components/TestCount";
 
 type GroupBy = "task" | "model";
 
@@ -173,7 +174,10 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
                       {groupBy === "task" ? r.model_name : r.task_id}
                     </td>
                     <td className="px-4 py-2 text-right text-gray-400">{r.run_index + 1}</td>
-                    <td className="px-4 py-2 text-right text-indigo-300">{fmt(r.correctness_score)}</td>
+                    <td className="px-4 py-2 text-right text-indigo-300">
+                      {fmt(r.correctness_score)}
+                      <TestCount results={[r]} />
+                    </td>
                     <td className="px-4 py-2 text-right text-gray-400">{fmt(r.latency_ms, 0)}</td>
                     <td className="px-4 py-2">
                       <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_STYLE[r.status]}`}>{r.status}</span>

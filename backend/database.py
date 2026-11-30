@@ -10,7 +10,7 @@ import sqlite3
 from typing import Any
 
 from config import DB_PATH
-from scoring import SCORING_VERSION
+from scoring import SCORING_VERSION, unit_test_cases
 
 # Dataset that tasks and runs belong to when none is given.
 DEFAULT_DATASET = "basic"
@@ -256,14 +256,26 @@ COMPARABLE_RUN = "status = 'completed' AND COALESCE(scoring_version, 1) = :scori
 
 
 def with_task_changed(row: sqlite3.Row) -> dict[str, Any]:
-    """Result row as a dict, plus task_changed: the task was edited after the result was made.
-    Results without a stored hash (old rows) count as unchanged."""
+    """Result row as a dict, plus task_changed (the task was edited after the result was
+    made; results without a stored hash count as unchanged) and unit_tests."""
     result = dict(row)
     stored = result["task_hash"]
     result["task_changed"] = stored is not None and stored != task_hash(result)
+    result["unit_tests"] = _unit_test_results(result)
     del result["scoring_method"]
-    del result["tests"]  # only needed for the hash; the tasks page shows them
+    del result["tests"]  # only needed above; the tasks page shows them
     return result
+
+
+def _unit_test_results(result: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """Pass or fail per test of a valid unit_tests result. None for other results, and
+    for a changed task: its current tests are not the ones the result was scored with."""
+    if result["scoring_method"] != "unit_tests" or result["status"] != "ok" or result["task_changed"]:
+        return None
+    tests = _task_tests(result)
+    if not tests or result["correctness_score"] is None:
+        return None
+    return unit_test_cases(tests, result["correctness_score"], result["error_message"])
 
 
 # ---------------------------------------------------------------------------

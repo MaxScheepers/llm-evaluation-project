@@ -10,6 +10,7 @@ import { LoadError, TEXT_BLOCK } from "@/components/ui";
 import { useView } from "@/lib/useView";
 import ViewControls from "@/components/ViewControls";
 import ModelRadar from "@/components/ModelRadar";
+import TestCount from "@/components/TestCount";
 import ResultCard, { STATUS_STYLE } from "@/components/ResultCard";
 
 interface AggregatedTask {
@@ -111,6 +112,7 @@ function ModelDetailView({ modelId }: { modelId: string }) {
                         </td>
                         <td className="px-4 py-3 text-right font-medium text-indigo-300">
                           {fmt(t.avg_correctness)}
+                          <TestCount results={detail.task_results.filter((r) => r.task_id === t.task_id)} />
                         </td>
                         <td className="px-4 py-3 text-right text-gray-300">
                           {fmt(t.avg_latency_ms, 0)}

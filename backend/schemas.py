@@ -115,6 +115,12 @@ class JudgeFields(ApiModel):
     judge_raw: str | None
 
 
+class UnitTestCase(ApiModel):
+    test: str
+    passed: bool
+    error: str | None
+
+
 class ResultFields(JudgeFields):
     """What every single result carries, together with its task."""
 
@@ -130,6 +136,8 @@ class ResultFields(JudgeFields):
     error_message: str | None
     task_hash: str | None
     task_changed: bool
+    # unit_tests results only; None otherwise and for changed tasks.
+    unit_tests: list[UnitTestCase] | None
 
 
 class ModelTaskResult(ResultFields):

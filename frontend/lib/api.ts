@@ -59,6 +59,12 @@ export interface ModelRow {
 
 export type ResultStatus = "ok" | "error" | "judge_error";
 
+export interface UnitTestCase {
+  test: string;
+  passed: boolean;
+  error: string | null;
+}
+
 /** Judge data of one result (llm_judge tasks only; null otherwise). */
 export interface JudgeFields {
   judge_correctness: number | null;
@@ -87,6 +93,8 @@ export interface ModelDetail {
     error_message: string | null;
     /** true when the task was edited after this result was made. */
     task_changed: boolean;
+    /** unit_tests results only; null otherwise and for changed tasks. */
+    unit_tests: UnitTestCase[] | null;
   })[];
 }
 
@@ -129,6 +137,8 @@ export interface RunResult extends JudgeFields {
   error_message: string | null;
   task_hash: string | null;
   task_changed: boolean;
+  /** unit_tests results only; null otherwise and for changed tasks. */
+  unit_tests: UnitTestCase[] | null;
   scored_at: string;
 }
 

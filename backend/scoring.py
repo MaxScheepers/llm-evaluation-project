@@ -318,6 +318,8 @@ UNIT_TEST_OUTPUT_LIMIT = 64 * 1024
 _MAX_PROSE_TRIM = 300
 # Max characters of a test or an error message in the summary.
 _SUMMARY_ITEM_CHARS = 200
+# Starts the list of failed tests in the summary (written and read back, see unit_test_cases).
+_FAILED_MARK = "; failed: "
 
 # Runs inside the child process. It reads the nonce from stdin before the model's code
 # runs, so the code cannot see it in argv, the environment or the files. The result
@@ -487,8 +489,55 @@ def _summarise(tests: list[str], results: list[dict[str, Any]]) -> UnitTestOutco
     ]
     summary = f"{passed}/{len(tests)} tests passed"
     if failed:
-        summary += "; failed: " + "; ".join(failed)
+        summary += _FAILED_MARK + "; ".join(failed)
     return UnitTestOutcome(passed=passed, total=len(tests), summary=summary)
+
+
+def unit_test_cases(tests: list[str], score: float, note: str | None) -> list[dict[str, Any]] | None:
+    """
+    Which test of a stored unit_tests result passed: one {test, passed, error} per test,
+    read back from the score and the note (the summary of a result with a failed test;
+    None when all passed). `tests` must be the ones the result was scored with.
+    None when score, note and tests do not fit together or allow more than one reading,
+    rather than a guess.
+    """
+    total = len(tests)
+    passed = round(score / 5.0 * total)
+    if note is None:
+        if passed != total:
+            return None
+        return [{"test": t, "passed": True, "error": None} for t in tests]
+    prefix = f"{passed}/{total} tests passed"
+    if not note.startswith(prefix + "; "):
+        return None
+    if not note.startswith(prefix + _FAILED_MARK):
+        # No test ran at all (timeout, code that does not load, ...): the reason fits all.
+        reason = note[len(prefix) + 2:]
+        return [{"test": t, "passed": False, "error": reason} for t in tests] if passed == 0 else None
+
+    # The failed tests are listed in test order as "<test> (<error>)", joined by "; ". Every
+    # failed test is therefore in the note, but its text can also turn up there otherwise:
+    # as the entry of an equal-looking test, or inside an error message. So the note is only
+    # read when one answer is possible: exactly as many tests appear in it as have failed
+    # (then these are the failed ones), each once, and in test order.
+    body = "; " + note[len(prefix + _FAILED_MARK):]
+    found: list[tuple[int, int, int]] = []  # (test index, start of entry, start of error)
+    for index, test in enumerate(tests):
+        marker = f"; {_clip(test)} ("
+        start = body.find(marker)
+        if start < 0:
+            continue
+        if body.find(marker, start + 1) >= 0:
+            return None
+        found.append((index, start, start + len(marker)))
+    starts = [start for _, start, _ in found]
+    if len(found) != total - passed or starts != sorted(starts):
+        return None
+    errors = {}
+    for n, (index, _, error_start) in enumerate(found):
+        end = found[n + 1][1] if n + 1 < len(found) else len(body)
+        errors[index] = body[error_start:end].removesuffix(")")
+    return [{"test": t, "passed": i not in errors, "error": errors.get(i)} for i, t in enumerate(tests)]
 
 
 async def run_unit_tests(model_answer: str, tests: list[str]) -> UnitTestOutcome:

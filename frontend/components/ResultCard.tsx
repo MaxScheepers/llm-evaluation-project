@@ -1,4 +1,4 @@
-import { JudgeFields, ResultStatus } from "@/lib/api";
+import { JudgeFields, ResultStatus, UnitTestCase } from "@/lib/api";
 import { fmt } from "@/lib/format";
 import { Block, TEXT_BLOCK } from "@/components/ui";
 
@@ -14,6 +14,7 @@ export interface ResultLike extends JudgeFields {
   status: ResultStatus;
   error_message: string | null;
   task_changed: boolean;
+  unit_tests: UnitTestCase[] | null;
 }
 
 export const STATUS_STYLE: Record<ResultStatus, string> = {
@@ -55,7 +56,27 @@ export default function ResultCard({ r, showPrompt = true }: { r: ResultLike; sh
         {r.run_id !== undefined && <span>Run: #{r.run_id}</span>}
       </div>
 
-      {r.error_message && (
+      {r.unit_tests && (
+        <Block label={`Unit tests (${r.unit_tests.filter((c) => c.passed).length}/${r.unit_tests.length} passed)`}>
+          <ul className={`${TEXT_BLOCK} space-y-1 font-mono`}>
+            {r.unit_tests.map((c, i) => (
+              <li key={i} className="flex gap-2">
+                <span className={c.passed ? "text-emerald-400" : "text-red-400"} aria-hidden="true">
+                  {c.passed ? "✓" : "✗"}
+                </span>
+                <span className="min-w-0">
+                  <span className="sr-only">{c.passed ? "Passed: " : "Failed: "}</span>
+                  {c.test}
+                  {c.error && <span className="block text-red-300">{c.error}</span>}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Block>
+      )}
+
+      {/* The unit test list already says what a scoring note of such a result says. */}
+      {r.error_message && !r.unit_tests && (
         // On a valid ('ok') result the message is a note, e.g. which unit tests failed.
         <Block label={r.status === "ok" ? "Scoring note" : "Error"}>
           <pre className={`${TEXT_BLOCK} ${r.status === "ok" ? "" : "text-red-300"}`}>{r.error_message}</pre>
