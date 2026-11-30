@@ -13,8 +13,10 @@ docker_build(
         sync("./backend", "/app"),
         restart_container(),
     ],
-    # A change to the database must not trigger a rebuild.
-    ignore=["**/__pycache__", "**/*.pyc", "../results/"],
+    # Paths are relative to ./backend; what .dockerignore lists (tests, caches, .venv)
+    # is ignored as well, so running the tests does not restart the backend. results/ is
+    # the database of a backend that was run outside Docker.
+    ignore=["**/__pycache__", "**/*.pyc", "results/"],
 )
 
 # ── Frontend (Next.js) ─────────────────────────────────────────────────────

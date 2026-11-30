@@ -12,9 +12,12 @@ The stack has three parts:
 
 Cloud models (Groq) are optional. Everything else runs locally.
 
-> **Platform:** The setup is written for macOS. The `just start` recipe uses `open -a Docker`, and the
-> container reaches Ollama through `host.docker.internal`, which Docker Desktop provides on macOS and
-> Windows. On Linux you need to adapt both.
+> **Platform:** The setup is written and tested on macOS. On Linux, start Docker yourself (`just start`
+> uses `open -a Docker` only when Docker is not running). The container reaches Ollama through
+> `host.docker.internal`, which `docker-compose.yml` also defines for Linux. There Ollama listens on
+> `127.0.0.1` only, so the container cannot reach it by default: start it with
+> `OLLAMA_HOST=172.17.0.1 ollama serve` (the address of the Docker bridge; check yours with
+> `ip addr show docker0`) and set `OLLAMA_HOST` the same way for `ollama pull`. Linux is untested.
 
 ---
 
@@ -57,7 +60,7 @@ Open `.env` and set your keys:
 |----------|----------|---------|
 | `GROQ_API_KEY` | No | Enables the Groq cloud models. Without it, they are skipped and only the local models run. Get a free key at [console.groq.com](https://console.groq.com/keys). |
 | `OLLAMA_BASE_URL` | No | Only if Ollama runs on another host or port. Inside Docker this value is ignored: `docker-compose.yml` sets `OLLAMA_BASE_URL` to `http://host.docker.internal:11434` itself, and that setting wins. To change it for the containers, edit `docker-compose.yml`. |
-| `JUDGE_MODEL` | No | The Ollama model that grades answers. Default: `qwen2.5:7b`. It must not be one of the tested models. It is not in `.env.example`: add the line `JUDGE_MODEL=...` yourself if you want another judge. |
+| `JUDGE_MODEL` | No | The Ollama model that grades answers. Default: `qwen2.5:7b`. It must not be one of the tested models. |
 
 The file `.env` is listed in `.gitignore`. Never commit it.
 
@@ -100,13 +103,15 @@ just build
 ```
 
 This is `docker compose up --build`. The first build is slow because the backend image installs
-`sentence-transformers` (with PyTorch) and downloads the `all-MiniLM-L6-v2` embedding model, which is
+`sentence-transformers` (with the CPU build of PyTorch) and downloads the `all-MiniLM-L6-v2` embedding model, which is
 used for the `embedding_similarity` scoring method. Later builds reuse Docker's cache.
 
-When both containers are up, open **http://localhost:3000**.
+When both containers are up, open **http://localhost:3000**. Both ports are bound to `127.0.0.1`: the
+app has no login and is reachable from your own machine only.
 
-You only need to rebuild when `backend/requirements.txt` changes (use `just build`, or `just rebuild`
-to ignore the cache).
+You only need to rebuild when the backend's dependencies change (`backend/requirements.txt`,
+`backend/constraints.txt` or `backend/Dockerfile`): use `just build`, or `just rebuild` to ignore the
+cache. `constraints.txt` pins the indirect dependencies; its header says how to update it.
 
 ---
 
@@ -143,7 +148,7 @@ Stop everything with `Ctrl+C` in the terminal, then run `just stop` to remove th
 | `just rebuild` | Builds the images without Docker's cache |
 | `just restart` | Restarts only the backend container |
 | `just logs` | Follows the backend logs |
-| `just frontend` | Runs the frontend on your machine with hot reload (`npm install` and `npm run dev`) |
+| `just frontend` | Stops the frontend container and runs the frontend on your machine with hot reload (`npm ci` and `npm run dev`) |
 | `just ps` | Shows the running containers |
 
 Run `just` without arguments to list them.
@@ -157,8 +162,8 @@ just up         # backend (and the Docker frontend) in the background
 just frontend   # separate terminal: Next.js dev server
 ```
 
-Both frontends use port 3000, so stop the Docker one first (`docker compose stop frontend`). Use
-`just up` for this workflow, not `just start`: Tilt manages the Docker frontend and would fight you.
+Both frontends use port 3000, so `just frontend` stops the Docker one first. Use `just up` for this
+workflow, not `just start`: Tilt manages the Docker frontend and would fight you.
 The frontend talks to the backend at `http://localhost:8000` (`NEXT_PUBLIC_API_URL`).
 
 ---

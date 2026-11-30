@@ -10,20 +10,24 @@ default:
 start:
     @if ! docker info >/dev/null 2>&1; then echo "Starting Docker Desktop..."; open -a Docker; for i in $(seq 60); do docker info >/dev/null 2>&1 && break; sleep 2; done; fi
     @docker info >/dev/null 2>&1 || (echo "Docker not reachable after 120s. Check Docker Desktop." && exit 1)
-    @if ! curl -s -o /dev/null http://localhost:11434; then echo "Starting Ollama..."; ollama serve >/dev/null 2>&1 & for i in $(seq 15); do curl -s -o /dev/null http://localhost:11434 && break; sleep 1; done; fi
+    @just ollama
     @echo "Starting stack with Tilt..."
     tilt up
 
+# Start Ollama in the background unless it already answers
+[private]
+ollama:
+    @if ! curl -s -o /dev/null http://localhost:11434; then echo "Starting Ollama..."; ollama serve >/dev/null 2>&1 & for i in $(seq 15); do curl -s -o /dev/null http://localhost:11434 && break; sleep 1; done; fi
+
 # Start in background (detached)
-up:
-    @ollama serve &>/dev/null & sleep 1 || true
+up: ollama
     docker compose up -d
 
 # Stop the stack
 stop:
     docker compose down
 
-# First-time setup: build images (slow — only needed once or after requirements.txt changes)
+# Build the images and start the stack in the foreground (slow the first time)
 build:
     docker compose up --build
 
@@ -39,9 +43,10 @@ restart:
 logs:
     docker compose logs -f backend
 
-# Run frontend locally with hot-reload (backend must be running via `just up`)
+# Run the frontend on this machine with hot reload (backend: `just up`). Stops the frontend container, which uses the same port.
 frontend:
-    cd frontend && npm install && npm run dev
+    docker compose stop frontend
+    cd frontend && npm ci && npm run dev -- --hostname localhost
 
 # Show running containers
 ps:

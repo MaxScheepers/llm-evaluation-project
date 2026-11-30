@@ -9,14 +9,18 @@ services:
     build:
       context: ./backend   # directory that contains the Dockerfile
     ports:
-      - "8000:8000"        # host:container
+      # 127.0.0.1 only: the API has no login, so nothing else in the network may reach it.
+      - "127.0.0.1:8000:8000"   # host address:host port:container port
     env_file:
       - path: .env         # provides GROQ_API_KEY
         required: false    # no error if .env does not exist yet (fresh clone)
     environment:
-      # host.docker.internal is provided by Docker Desktop and points to the host,
-      # so the container can reach the Ollama instance running there.
+      # host.docker.internal points to the host, so the container can reach the Ollama
+      # instance running there. This value wins over OLLAMA_BASE_URL in .env.
       OLLAMA_BASE_URL: http://host.docker.internal:11434
+    extra_hosts:
+      # Docker Desktop knows the name already; plain Docker on Linux needs this line.
+      - "host.docker.internal:host-gateway"
     volumes:
       # Mounted so that eval.db survives a rebuild or removal of the container.
       - ./results:/app/results
@@ -31,7 +35,7 @@ services:
     build:
       context: ./frontend
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:8000
     networks:
