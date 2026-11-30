@@ -176,10 +176,41 @@ export interface RunPlan {
   judge_calls: number;
 }
 
+/** A failed request. status is null when no answer came back (backend down, network). */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number | null,
+    message: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+/** What to tell the user about a failed request. */
+export function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** fetch against the backend; throws ApiError unless the response is ok. */
+async function request(path: string, init?: RequestInit): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(`${BASE}${path}`, init);
+  } catch {
+    throw new ApiError(null, `Could not reach the backend at ${BASE}. Is it running?`);
+  }
+  if (!response.ok) {
+    // FastAPI puts the reason into "detail" (a text; a list for validation errors).
+    const body: { detail?: unknown } | null = await response.json().catch(() => null);
+    const detail = typeof body?.detail === "string" ? body.detail : `${path} failed (${response.status}).`;
+    throw new ApiError(response.status, detail);
+  }
+  return response;
+}
+
 async function getJson<T>(path: string): Promise<T> {
-  const r = await fetch(`${BASE}${path}`);
-  if (!r.ok) throw new Error(`${path} failed: ${r.status}`);
-  return r.json();
+  return (await request(path)).json();
 }
 
 export const api = {
@@ -197,22 +228,32 @@ export const api = {
 
   runDetail: (id: number): Promise<RunDetail> => getJson(`/runs/${id}`),
 
-  triggerRun: (config: RunConfig): Promise<Response> =>
-    fetch(`${BASE}/run`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(config),
-    }),
-
   runPlan: (config: RunConfig): Promise<RunPlan> =>
     getJson(
       `/run/plan?dataset=${encodeURIComponent(config.dataset)}&repetitions=${config.repetitions}` +
         `&tasks_per_category=${config.tasks_per_category}`,
     ),
 
-  cancelRun: (): Promise<Response> =>
-    fetch(`${BASE}/run/cancel`, { method: "POST" }),
+  /** "busy": a run is already in progress (started in another tab, for example). */
+  triggerRun: async (config: RunConfig): Promise<"started" | "busy"> => {
+    try {
+      await request("/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(config),
+      });
+      return "started";
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) return "busy";
+      throw error;
+    }
+  },
 
-  resetResults: (): Promise<Response> =>
-    fetch(`${BASE}/results`, { method: "DELETE" }),
+  cancelRun: async (): Promise<void> => {
+    await request("/run/cancel", { method: "POST" });
+  },
+
+  resetResults: async (): Promise<void> => {
+    await request("/results", { method: "DELETE" });
+  },
 };

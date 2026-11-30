@@ -1,8 +1,12 @@
 "use client";
 
-import { Fragment, Suspense, use, useEffect, useState } from "react";
+import { Fragment, Suspense, use } from "react";
 import Link from "next/link";
-import { api, ModelDetail, viewQuery } from "@/lib/api";
+import { api, ApiError, errorText, ModelDetail, viewQuery } from "@/lib/api";
+import { fmt } from "@/lib/format";
+import { useFetch } from "@/lib/useFetch";
+import { useToggleSet } from "@/lib/useToggleSet";
+import { LoadError, TEXT_BLOCK } from "@/components/ui";
 import { useView } from "@/lib/useView";
 import ViewControls from "@/components/ViewControls";
 import ModelRadar from "@/components/ModelRadar";
@@ -47,42 +51,12 @@ function aggregateTasks(detail: ModelDetail): AggregatedTask[] {
 function ModelDetailView({ modelId }: { modelId: string }) {
   const [view] = useView();
 
-  const [detail, setDetail] = useState<ModelDetail | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<Set<string>>(new Set());
-
-  useEffect(() => {
-    let stale = false;
-    setLoading(true);
-    api.modelDetail(modelId, view)
-      .then((d) => {
-        if (stale) return;
-        setDetail(d);
-        setError(null);
-      })
-      .catch(() => {
-        if (stale) return;
-        setDetail(null);
-        setError("No results for this model in this view.");
-      })
-      .finally(() => {
-        if (!stale) setLoading(false);
-      });
-    return () => {
-      stale = true;
-    };
-    // view is rebuilt on every render; its fields are the real inputs
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modelId, view.dataset, view.scope, view.run]);
-
-  const toggle = (taskId: string) =>
-    setOpen((prev) => {
-      const next = new Set(prev);
-      if (next.has(taskId)) next.delete(taskId);
-      else next.add(taskId);
-      return next;
-    });
+  const [open, toggle] = useToggleSet<string>();
+  const { data: detail, error, loading } = useFetch(`${modelId}?${viewQuery(view)}`, () =>
+    api.modelDetail(modelId, view),
+  );
+  // 404: the model has no results in this view, or the view names an unknown dataset.
+  const noResults = error instanceof ApiError && error.status === 404;
 
   const tasks = detail ? aggregateTasks(detail) : [];
 
@@ -97,9 +71,10 @@ function ModelDetailView({ modelId }: { modelId: string }) {
       <ViewControls />
 
       {loading && <p className="text-gray-500 text-sm">Loading…</p>}
-      {!loading && error && <p className="text-gray-400 text-sm">{error}</p>}
+      {noResults && <p className="text-gray-400 text-sm">No results for this model in this view.</p>}
+      {error !== null && !noResults && <LoadError message={errorText(error)} />}
 
-      {!loading && detail && (
+      {detail && (
         <>
           {detail.category_scores.length > 0 && <ModelRadar scores={detail.category_scores} />}
 
@@ -135,10 +110,10 @@ function ModelDetailView({ modelId }: { modelId: string }) {
                           <div className="w-48 truncate xl:w-72">{t.prompt}</div>
                         </td>
                         <td className="px-4 py-3 text-right font-medium text-indigo-300">
-                          {t.avg_correctness === null ? "–" : t.avg_correctness.toFixed(2)}
+                          {fmt(t.avg_correctness)}
                         </td>
                         <td className="px-4 py-3 text-right text-gray-300">
-                          {t.avg_latency_ms === null ? "–" : t.avg_latency_ms.toFixed(0)}
+                          {fmt(t.avg_latency_ms, 0)}
                         </td>
                         <td className="px-4 py-3 text-right text-gray-400">{t.n_valid}/{t.n_total}</td>
                       </tr>
@@ -148,7 +123,7 @@ function ModelDetailView({ modelId }: { modelId: string }) {
                             <div className="sticky left-0 w-[100cqw]">
                               <div className="px-4 py-3 bg-gray-900/60">
                                 <p className="text-xs uppercase tracking-wider text-gray-500 mb-1">Prompt</p>
-                                <pre className="whitespace-pre-wrap break-words rounded-md bg-gray-950 border border-gray-800 p-3 text-xs text-gray-300">{t.prompt}</pre>
+                                <pre className={TEXT_BLOCK}>{t.prompt}</pre>
                               </div>
                               {detail.task_results
                                 .filter((r) => r.task_id === t.task_id)

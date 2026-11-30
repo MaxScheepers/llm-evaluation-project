@@ -1,15 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
-import { api, Run } from "@/lib/api";
-
-function duration(run: Run): string {
-  if (!run.finished_at) return "–";
-  const seconds = Math.round((Date.parse(run.finished_at) - Date.parse(run.started_at)) / 1000);
-  if (Number.isNaN(seconds)) return "–";
-  return seconds >= 60 ? `${Math.floor(seconds / 60)} min ${seconds % 60} s` : `${seconds} s`;
-}
+import { api, errorText, Run } from "@/lib/api";
+import { formatDateTime, formatDuration } from "@/lib/format";
+import { useFetch } from "@/lib/useFetch";
+import { LoadError } from "@/components/ui";
 
 const STATUS_STYLE: Record<Run["status"], string> = {
   completed: "bg-emerald-900/50 text-emerald-400",
@@ -18,12 +13,7 @@ const STATUS_STYLE: Record<Run["status"], string> = {
 };
 
 export default function RunsPage() {
-  const [runs, setRuns] = useState<Run[] | null>(null);
-  const [error, setError] = useState(false);
-
-  useEffect(() => {
-    api.runs().then(setRuns).catch(() => setError(true));
-  }, []);
+  const { data: runs, error } = useFetch("runs", api.runs);
 
   return (
     <div className="space-y-6">
@@ -33,8 +23,8 @@ export default function RunsPage() {
           Every evaluation run with its settings. Open one to read every answer and judge verdict.
         </p>
       </div>
-      {error && <p className="text-sm text-red-400">Could not load the runs.</p>}
-      {runs === null && !error && <p className="text-sm text-gray-500">Loading…</p>}
+      {error !== null && <LoadError message={errorText(error)} />}
+      {runs === null && error === null && <p className="text-sm text-gray-500">Loading…</p>}
       {runs && (
         <div className="rounded-lg border border-gray-800 bg-gray-900 overflow-x-auto">
           <table className="w-full text-sm">
@@ -42,7 +32,7 @@ export default function RunsPage() {
               <tr className="border-b border-gray-800 text-gray-400 text-xs uppercase tracking-wider">
                 <th className="px-4 py-3 text-left">Run</th>
                 <th className="px-4 py-3 text-left">Dataset</th>
-                <th className="px-4 py-3 text-left">Started</th>
+                <th className="px-4 py-3 text-left" title="In your local time">Started</th>
                 <th className="px-4 py-3 text-right">Duration</th>
                 <th className="px-4 py-3 text-right">Reps</th>
                 <th className="px-4 py-3 text-right" title="Tasks per category">Tasks/cat.</th>
@@ -63,8 +53,8 @@ export default function RunsPage() {
                     </Link>
                   </td>
                   <td className="px-4 py-3 text-gray-300">{r.dataset}</td>
-                  <td className="px-4 py-3 text-gray-400">{r.started_at}</td>
-                  <td className="px-4 py-3 text-right text-gray-400">{duration(r)}</td>
+                  <td className="px-4 py-3 text-gray-400 whitespace-nowrap">{formatDateTime(r.started_at)}</td>
+                  <td className="px-4 py-3 text-right text-gray-400">{formatDuration(r.started_at, r.finished_at)}</td>
                   <td className="px-4 py-3 text-right text-gray-300">{r.repetitions}</td>
                   <td className="px-4 py-3 text-right text-gray-300">{r.tasks_per_category ?? "all"}</td>
                   <td className="px-4 py-3 text-gray-400">{r.judge_model ?? "–"}</td>

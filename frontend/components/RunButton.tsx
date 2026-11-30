@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { api, Dataset, Run, RunConfig, RunPlan } from "@/lib/api";
+import { api, Dataset, errorText, Run, RunConfig, RunPlan } from "@/lib/api";
 
 interface Props {
   onRunStart: () => void;
@@ -75,35 +75,25 @@ export default function RunButton({ onRunStart, onRunEnd }: Props) {
     setShowModal(false);
     setError(null);
     try {
-      const res = await api.triggerRun(config);
-      if (res.status === 202) {
-        markRunning();
-      } else if (res.status === 409) {
-        // Started elsewhere (another tab): follow that run.
-        markRunning();
-        setError("A run is already in progress.");
-      } else {
-        setError(`Unexpected response: ${res.status}`);
-      }
-    } catch {
-      setError("Could not reach the backend.");
+      const outcome = await api.triggerRun(config);
+      markRunning(); // "busy": started elsewhere (another tab), follow that run
+      if (outcome === "busy") setError("A run is already in progress.");
+    } catch (e) {
+      setError(errorText(e));
     }
   };
 
   const handleCancel = async () => {
     try {
-      const res = await api.cancelRun();
+      await api.cancelRun();
+    } catch (e) {
       // Not accepted: keep polling, which notices when the run is over.
-      if (!res.ok) {
-        setError(`Cancel failed: ${res.status}`);
-        return;
-      }
-      setError(null);
-      setIsRunning(false);
-      callbacks.current.onRunEnd();
-    } catch {
-      setError("Could not reach the backend.");
+      setError(`Cancel failed: ${errorText(e)}`);
+      return;
     }
+    setError(null);
+    setIsRunning(false);
+    callbacks.current.onRunEnd();
   };
 
   useEffect(() => {

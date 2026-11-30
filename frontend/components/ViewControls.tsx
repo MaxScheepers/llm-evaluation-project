@@ -3,14 +3,14 @@
 import { useEffect, useState } from "react";
 import { api, Dataset, Run } from "@/lib/api";
 import { useView } from "@/lib/useView";
+import { formatDateTime } from "@/lib/format";
 import ScopeToggle, { ViewMode } from "@/components/ScopeToggle";
+import { SELECT } from "@/components/ui";
 
-const SELECT =
-  "max-w-full rounded-md border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-200 focus:outline-none focus:border-indigo-500";
+const VIEW_SELECT = `max-w-full ${SELECT}`;
 
 export function runLabel(run: Run): string {
-  const date = run.started_at.slice(0, 16).replace("T", " ");
-  return `#${run.id} · ${date} · ${run.dataset}`;
+  return `#${run.id} · ${formatDateTime(run.started_at)} · ${run.dataset}`;
 }
 
 /**
@@ -59,7 +59,7 @@ export default function ViewControls({ refreshKey = 0 }: { refreshKey?: number }
       {mode === "dataset" && (
         <select
           aria-label="Dataset"
-          className={SELECT}
+          className={VIEW_SELECT}
           value={view.dataset ?? ""}
           onChange={(e) => setView({ dataset: e.target.value, scope: "all" })}
         >
@@ -78,7 +78,7 @@ export default function ViewControls({ refreshKey = 0 }: { refreshKey?: number }
       {view.run !== null && (
         <select
           aria-label="Single run"
-          className={SELECT}
+          className={VIEW_SELECT}
           value={view.run}
           onChange={(e) => {
             const run = runs.find((r) => r.id === Number(e.target.value));

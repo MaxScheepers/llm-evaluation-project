@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { ModelRow, View, viewQuery } from "@/lib/api";
+import { fmt } from "@/lib/format";
 
 interface Props {
   data: ModelRow[];
@@ -26,10 +27,6 @@ const RANK_NOTE =
 
 const NO_ALLROUNDER_RANGE =
   "No range and no rank: fewer than 10 tasks or missing in some dataset.";
-
-function fmt(n: number | null, decimals = 2) {
-  return n === null ? "–" : n.toFixed(decimals);
-}
 
 /** "2", or "2=" when another ranked model has the same rank (a tie); "–" without a rank. */
 function rankLabel(row: ModelRow, data: ModelRow[]): string {

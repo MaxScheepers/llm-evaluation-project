@@ -1,4 +1,6 @@
 import { JudgeFields, ResultStatus } from "@/lib/api";
+import { fmt } from "@/lib/format";
+import { Block, TEXT_BLOCK } from "@/components/ui";
 
 /** What both the model page and the run page need to show one result in full. */
 export interface ResultLike extends JudgeFields {
@@ -20,21 +22,6 @@ export const STATUS_STYLE: Record<ResultStatus, string> = {
   judge_error: "bg-amber-900/50 text-amber-400",
 };
 
-function Block({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <p className="text-xs uppercase tracking-wider text-gray-500 mb-1">{label}</p>
-      {children}
-    </div>
-  );
-}
-
-const TEXT = "whitespace-pre-wrap break-words rounded-md bg-gray-950 border border-gray-800 p-3 text-xs text-gray-300";
-
-function fmt(n: number | null, digits = 2) {
-  return n === null ? "–" : n.toFixed(digits);
-}
-
 /** One result in full: question, reference, answer, score, judge verdict, errors. */
 export default function ResultCard({ r, showPrompt = true }: { r: ResultLike; showPrompt?: boolean }) {
   const hasJudge = r.judge_model !== null || r.judge_raw !== null;
@@ -47,17 +34,17 @@ export default function ResultCard({ r, showPrompt = true }: { r: ResultLike; sh
       )}
       {showPrompt && (
         <Block label="Prompt">
-          <pre className={TEXT}>{r.prompt}</pre>
+          <pre className={TEXT_BLOCK}>{r.prompt}</pre>
         </Block>
       )}
       <Block label="Reference">
-        <pre className={TEXT}>{r.reference_answer}</pre>
+        <pre className={TEXT_BLOCK}>{r.reference_answer}</pre>
       </Block>
       <Block label="Model answer">
         {r.model_answer === null ? (
           <p className="text-xs text-gray-500">No answer (the model call failed).</p>
         ) : (
-          <pre className={TEXT}>{r.model_answer}</pre>
+          <pre className={TEXT_BLOCK}>{r.model_answer}</pre>
         )}
       </Block>
 
@@ -71,7 +58,7 @@ export default function ResultCard({ r, showPrompt = true }: { r: ResultLike; sh
       {r.error_message && (
         // On a valid ('ok') result the message is a note, e.g. which unit tests failed.
         <Block label={r.status === "ok" ? "Scoring note" : "Error"}>
-          <pre className={`${TEXT} ${r.status === "ok" ? "" : "text-red-300"}`}>{r.error_message}</pre>
+          <pre className={`${TEXT_BLOCK} ${r.status === "ok" ? "" : "text-red-300"}`}>{r.error_message}</pre>
         </Block>
       )}
 
@@ -83,11 +70,11 @@ export default function ResultCard({ r, showPrompt = true }: { r: ResultLike; sh
               <span>Completeness: {fmt(r.judge_completeness, 0)}</span>
               <span>Clarity: {fmt(r.judge_clarity, 0)}</span>
             </div>
-            {r.judge_reasoning && <pre className={TEXT}>{r.judge_reasoning}</pre>}
+            {r.judge_reasoning && <pre className={TEXT_BLOCK}>{r.judge_reasoning}</pre>}
             {r.judge_raw && (
               <details>
                 <summary className="cursor-pointer text-xs text-gray-500">Raw judge output</summary>
-                <pre className={`${TEXT} mt-1`}>{r.judge_raw}</pre>
+                <pre className={`${TEXT_BLOCK} mt-1`}>{r.judge_raw}</pre>
               </details>
             )}
           </div>

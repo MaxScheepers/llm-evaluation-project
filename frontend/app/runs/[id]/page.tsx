@@ -1,13 +1,14 @@
 "use client";
 
-import { Fragment, use, useEffect, useMemo, useState } from "react";
+import { Fragment, use, useMemo, useState } from "react";
 import Link from "next/link";
-import { api, RunDetail, RunResult } from "@/lib/api";
+import { api, ApiError, errorText, RunResult } from "@/lib/api";
+import { fmt, formatDateTime } from "@/lib/format";
+import { useFetch } from "@/lib/useFetch";
+import { useToggleSet } from "@/lib/useToggleSet";
+import { LoadError, SELECT } from "@/components/ui";
 import { downloadRunCsv, downloadRunJson } from "@/lib/export";
 import ResultCard, { STATUS_STYLE } from "@/components/ResultCard";
-
-const SELECT =
-  "rounded-md border border-gray-700 bg-gray-900 px-2 py-1 text-xs text-gray-200 focus:outline-none focus:border-indigo-500";
 
 type GroupBy = "task" | "model";
 
@@ -27,21 +28,15 @@ function Select({
 
 export default function RunPage({ params }: { params: Promise<{ id: string }> }) {
   const runId = Number(use(params).id);
-  const [detail, setDetail] = useState<RunDetail | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const validId = Number.isInteger(runId) && runId > 0;
+  const { data: detail, error } = useFetch(`runs/${runId}`, () =>
+    validId ? api.runDetail(runId) : Promise.reject(new Error("Invalid run id.")),
+  );
   const [model, setModel] = useState("");
   const [category, setCategory] = useState("");
   const [status, setStatus] = useState("");
   const [groupBy, setGroupBy] = useState<GroupBy>("task");
-  const [open, setOpen] = useState<Set<number>>(new Set());
-
-  useEffect(() => {
-    if (!Number.isInteger(runId) || runId < 1) {
-      setError("Invalid run id.");
-      return;
-    }
-    api.runDetail(runId).then(setDetail).catch(() => setError(`Run ${runId} not found.`));
-  }, [runId]);
+  const [open, toggle] = useToggleSet<number>();
 
   const results = useMemo(() => detail?.results ?? [], [detail]);
   const filtered = useMemo(
@@ -61,15 +56,12 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
     return Array.from(map.entries());
   }, [filtered, groupBy]);
 
-  const toggle = (id: number) =>
-    setOpen((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-
-  if (error) return <p className="text-sm text-gray-400">{error}</p>;
+  if (error !== null) {
+    if (error instanceof ApiError && error.status === 404) {
+      return <p className="text-sm text-gray-400">Run {runId} not found.</p>;
+    }
+    return <LoadError message={errorText(error)} />;
+  }
   if (!detail) return <p className="text-sm text-gray-500">Loading…</p>;
 
   const { run } = detail;
@@ -94,8 +86,8 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
         <span className="text-gray-400">Status: <span className="text-gray-200">{run.status}</span></span>
         <span className="text-gray-400">Repetitions: <span className="text-gray-200">{run.repetitions}</span></span>
         <span className="text-gray-400">Tasks per category: <span className="text-gray-200">{run.tasks_per_category ?? "all"}</span></span>
-        <span className="text-gray-400">Started: <span className="text-gray-200">{run.started_at}</span></span>
-        <span className="text-gray-400">Finished: <span className="text-gray-200">{run.finished_at ?? "–"}</span></span>
+        <span className="text-gray-400">Started: <span className="text-gray-200">{formatDateTime(run.started_at)}</span></span>
+        <span className="text-gray-400">Finished: <span className="text-gray-200">{formatDateTime(run.finished_at)}</span></span>
         <span className="text-gray-400">
           Judge: <span className="text-gray-200">{run.judge_model ?? "–"}</span>
           {run.judge_prompt_hash && (
@@ -180,8 +172,8 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
                       {groupBy === "task" ? r.model_name : r.task_id}
                     </td>
                     <td className="px-4 py-2 text-right text-gray-400">{r.run_index + 1}</td>
-                    <td className="px-4 py-2 text-right text-indigo-300">{r.correctness_score === null ? "–" : r.correctness_score.toFixed(2)}</td>
-                    <td className="px-4 py-2 text-right text-gray-400">{r.latency_ms === null ? "–" : r.latency_ms.toFixed(0)}</td>
+                    <td className="px-4 py-2 text-right text-indigo-300">{fmt(r.correctness_score)}</td>
+                    <td className="px-4 py-2 text-right text-gray-400">{fmt(r.latency_ms, 0)}</td>
                     <td className="px-4 py-2">
                       <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_STYLE[r.status]}`}>{r.status}</span>
                     </td>

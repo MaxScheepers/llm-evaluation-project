@@ -1,12 +1,13 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { api, ModelRow, Run } from "@/lib/api";
+import { api, errorText, ModelRow, Run } from "@/lib/api";
 import { useView } from "@/lib/useView";
 import ViewControls from "@/components/ViewControls";
 import LeaderboardChart from "@/components/LeaderboardChart";
 import LeaderboardTable from "@/components/LeaderboardTable";
 import RunButton from "@/components/RunButton";
+import { LoadError } from "@/components/ui";
 
 const plural = (n: number) => `${n} rep${n === 1 ? "" : "s"}`;
 
@@ -54,6 +55,9 @@ function Leaderboard() {
   const [runs, setRuns] = useState<Run[]>([]);
   const [isRunning, setIsRunning] = useState(false);
   const [loading, setLoading] = useState(true);
+  // loadError replaces the table: an empty table would claim there are no results.
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [resetError, setResetError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   // Only the newest request may write the state: a slow answer for an earlier view must not win.
   const latestRequest = useRef(0);
@@ -65,9 +69,12 @@ function Leaderboard() {
       if (request !== latestRequest.current) return;
       setData(rows);
       setRuns(runList);
-    } catch {
-      // backend not reachable yet, or the view names something that does not exist
-      if (request === latestRequest.current) setData([]);
+      setLoadError(null);
+    } catch (e) {
+      // backend not reachable, or the view names something that does not exist
+      if (request !== latestRequest.current) return;
+      setData([]);
+      setLoadError(errorText(e));
     } finally {
       if (request === latestRequest.current) setLoading(false);
     }
@@ -81,7 +88,13 @@ function Leaderboard() {
 
   const handleReset = async () => {
     if (!window.confirm("Delete all results and runs? This cannot be undone.")) return;
-    await api.resetResults();
+    setResetError(null);
+    try {
+      await api.resetResults();
+    } catch (e) {
+      setResetError(`Reset failed: ${errorText(e)}`);
+      return;
+    }
     setData([]);
     setRuns([]);
     setRefreshKey((k) => k + 1);
@@ -112,8 +125,16 @@ function Leaderboard() {
         />
       </div>
 
+      {resetError && (
+        <p role="alert" className="text-sm text-red-400">
+          {resetError}
+        </p>
+      )}
+
       {loading ? (
         <p className="text-gray-500 text-sm">Loading…</p>
+      ) : loadError ? (
+        <LoadError message={loadError} />
       ) : (
         <>
           {data.length > 0 && <LeaderboardChart data={data} />}
