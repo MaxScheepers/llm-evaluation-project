@@ -16,9 +16,16 @@ import hashlib
 import json
 import logging
 import time
-from pathlib import Path
 from typing import Any
 
+from config import (
+    DATASETS_DIR,
+    DEFAULT_REPETITIONS,
+    DEFAULT_TASKS_PER_CATEGORY,
+    GENERATION_CONFIG,
+    JUDGE_MODEL,
+    PROVIDER_LIMITS,
+)
 from database import (
     count_comparable_runs,
     create_run,
@@ -31,10 +38,9 @@ from database import (
     upsert_model,
     upsert_tasks,
 )
-from models import GENERATION_CONFIG, BaseModel, build_default_models
+from models import BaseModel, build_default_models
 from retry import attempts_for, with_retry
 from scoring import (
-    JUDGE_MODEL,
     JUDGE_PROMPT_HASH,
     SCORING_METHODS,
     SCORING_VERSION,
@@ -44,19 +50,7 @@ from scoring import (
     warm_up_judge,
 )
 
-# One JSON file per dataset; the file name (without .json) is the dataset name.
-DATASETS_DIR = Path(__file__).parent.parent / "data" / "datasets"
 REQUIRED_TASK_KEYS = {"id", "category", "prompt", "reference_answer", "scoring_method"}
-# Times each task is run per model. 1: with temperature 0 and a fixed seed, more
-# repetitions mostly repeat the same answer (consistency is a determinism check only).
-REPETITIONS = 1
-# Max tasks per category per run (None = all). A limited run takes the tasks used least
-# so far, so consecutive small runs rotate through the whole dataset.
-TASKS_PER_CATEGORY = 3
-
-# Max simultaneous calls per provider. Groq: 1000 OTPM rate limit. Ollama: one local
-# model at a time, because test models and the judge share 16 GB of memory.
-PROVIDER_LIMITS: dict[str, int] = {"groq": 1, "ollama": 1}
 # The judge runs on Ollama, so judge calls share the Ollama limit.
 JUDGE_PROVIDER = "ollama"
 
@@ -353,8 +347,8 @@ async def run_evaluation(
     dataset: str,
     models: list[BaseModel] | None = None,
     limits: dict[str, int] | None = None,
-    repetitions: int = REPETITIONS,
-    tasks_per_category: int | None = TASKS_PER_CATEGORY,
+    repetitions: int = DEFAULT_REPETITIONS,
+    tasks_per_category: int | None = DEFAULT_TASKS_PER_CATEGORY,
     warm_up: bool = True,
 ) -> int:
     """

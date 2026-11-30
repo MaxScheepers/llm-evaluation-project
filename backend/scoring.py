@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import numpy as np
 
+from config import JUDGE_MODEL, OLLAMA_BASE_URL, OLLAMA_TIMEOUT_S
 from retry import attempts_for, with_retry
 
 if TYPE_CHECKING:
@@ -185,13 +186,6 @@ def embedding_similarity(reference: str, model_answer: str) -> float:
 # LLM-as-judge (local Ollama)
 # ---------------------------------------------------------------------------
 
-# Local Ollama model used as judge. It should not be one of the models under test, so
-# that no model grades itself. Pull with: ollama pull qwen2.5:7b
-JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "qwen2.5:7b")
-
-# Covers loading the judge model into memory plus generation.
-JUDGE_TIMEOUT_S = 300.0
-
 # Prompt lives in prompts/judge_prompt.txt. Path is relative to this file, so it
 # resolves the same locally and inside the Docker image (COPY . . in backend/Dockerfile).
 _JUDGE_PROMPT_PATH = Path(__file__).parent / "prompts" / "judge_prompt.txt"
@@ -203,7 +197,6 @@ JUDGE_PROMPT_HASH = hashlib.sha256(_JUDGE_PROMPT.encode("utf-8")).hexdigest()[:1
 
 async def _ollama_judge_call(prompt: str) -> str:
     """Send the judge prompt to Ollama and return the raw response text."""
-    base_url = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
     payload = {
         "model": JUDGE_MODEL,
         "messages": [{"role": "user", "content": prompt}],
@@ -212,15 +205,14 @@ async def _ollama_judge_call(prompt: str) -> str:
         "keep_alive": "30m",  # keep the judge loaded between calls
         "options": {"temperature": 0.0},
     }
-    async with httpx.AsyncClient(timeout=JUDGE_TIMEOUT_S) as client:
-        resp = await client.post(f"{base_url}/api/chat", json=payload)
+    async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT_S) as client:
+        resp = await client.post(f"{OLLAMA_BASE_URL}/api/chat", json=payload)
         resp.raise_for_status()
         return resp.json()["message"]["content"]
 
 
 async def warm_up_judge() -> None:
     """Load the judge model into memory with a one-token request (it then stays loaded)."""
-    base_url = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
     payload = {
         "model": JUDGE_MODEL,
         "messages": [{"role": "user", "content": "ok"}],
@@ -228,8 +220,8 @@ async def warm_up_judge() -> None:
         "keep_alive": "30m",
         "options": {"num_predict": 1},
     }
-    async with httpx.AsyncClient(timeout=JUDGE_TIMEOUT_S) as client:
-        resp = await client.post(f"{base_url}/api/chat", json=payload)
+    async with httpx.AsyncClient(timeout=OLLAMA_TIMEOUT_S) as client:
+        resp = await client.post(f"{OLLAMA_BASE_URL}/api/chat", json=payload)
         resp.raise_for_status()
 
 

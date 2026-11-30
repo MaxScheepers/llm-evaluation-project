@@ -10,20 +10,11 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 import httpx
-from dotenv import load_dotenv
 
-load_dotenv()
+from config import GENERATION_CONFIG, OLLAMA_BASE_URL, OLLAMA_TIMEOUT_S
 
 log = logging.getLogger("models")
 
-# Per-request timeout for Ollama. Covers loading the model into memory plus generation.
-OLLAMA_TIMEOUT_S = 300.0
-
-# Sampling settings for every model under test, local and cloud alike, so that the
-# comparison is fair (Ollama would otherwise sample at its default temperature 0.8).
-# A run stores this dict. With temperature 0 the consistency metric checks how
-# deterministic a model is rather than how much its answers vary.
-GENERATION_CONFIG: dict[str, float | int] = {"temperature": 0.0, "seed": 42}
 
 @dataclass
 class ModelResponse:
@@ -55,7 +46,7 @@ class OllamaModel(BaseModel):
 
     def __init__(self, ollama_model_name: str, base_url: str | None = None):
         self.ollama_model_name = ollama_model_name
-        self.base_url = (base_url or os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")).rstrip("/")
+        self.base_url = (base_url or OLLAMA_BASE_URL).rstrip("/")
         # Use the Ollama model name as our internal ID (spaces → dashes)
         self.model_id = f"ollama-{ollama_model_name.replace(':', '-')}"
 

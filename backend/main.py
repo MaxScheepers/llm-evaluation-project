@@ -26,6 +26,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 import database as db
+from config import DEFAULT_REPETITIONS, DEFAULT_TASKS_PER_CATEGORY, MAX_REPETITIONS, MAX_TASKS_PER_CATEGORY
 from evaluator import UnknownDatasetError, load_datasets, load_tasks, plan_run, run_evaluation, sync_tasks
 from models import build_default_models
 
@@ -66,8 +67,8 @@ _active_task: asyncio.Task | None = None
 
 class RunConfig(BaseModel):
     dataset: str = Field(min_length=1)  # no default: every run needs an explicit dataset
-    repetitions: int = Field(default=1, ge=1, le=5)
-    tasks_per_category: int = Field(default=3, ge=1, le=10)
+    repetitions: int = Field(default=DEFAULT_REPETITIONS, ge=1, le=MAX_REPETITIONS)
+    tasks_per_category: int = Field(default=DEFAULT_TASKS_PER_CATEGORY, ge=1, le=MAX_TASKS_PER_CATEGORY)
 
 
 # ---------------------------------------------------------------------------
@@ -163,8 +164,8 @@ async def trigger_run(config: RunConfig) -> dict[str, str]:
 @app.get("/run/plan", response_model=dict[str, Any])
 def get_run_plan(
     dataset: str = Query(min_length=1),
-    repetitions: int = Query(default=1, ge=1, le=5),
-    tasks_per_category: int = Query(default=3, ge=1, le=10),
+    repetitions: int = Query(default=DEFAULT_REPETITIONS, ge=1, le=MAX_REPETITIONS),
+    tasks_per_category: int = Query(default=DEFAULT_TASKS_PER_CATEGORY, ge=1, le=MAX_TASKS_PER_CATEGORY),
 ) -> dict[str, Any]:
     """What a run with these settings would do: models, task count, evaluations, judge calls."""
     _require_dataset(dataset)

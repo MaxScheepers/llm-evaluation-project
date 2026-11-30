@@ -9,6 +9,7 @@ import types
 
 import pytest
 
+import config
 import models
 
 
@@ -62,7 +63,7 @@ def test_groq_sdk_retries_are_disabled(monkeypatch):
 
 
 def test_ollama_timeout_is_300_seconds():
-    assert models.OLLAMA_TIMEOUT_S == 300.0
+    assert config.OLLAMA_TIMEOUT_S == 300.0
 
 
 # ---------------------------------------------------------------------------

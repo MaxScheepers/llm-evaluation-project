@@ -6,17 +6,13 @@ Schema: models, tasks, runs (evaluation sessions), and results (per-task scores)
 import hashlib
 import json
 import sqlite3
-from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
 
 import stats
+from config import DB_PATH
 from scoring import SCORING_VERSION
-
-# In the container __file__ is /app/database.py, so this resolves to /app/results/eval.db,
-# which matches the compose volume ./results:/app/results.
-DB_PATH = Path(__file__).parent / "results" / "eval.db"
 
 # Consistency (std across repetitions) is only meaningful with enough repetitions.
 MIN_REPS_FOR_CONSISTENCY = 3
@@ -309,7 +305,7 @@ def _overall_score(row: dict[str, Any]) -> float | None:
     The overall score is the correctness (None for a model without any valid result).
 
     Consistency is reported but not scored: every model runs with temperature 0 and a
-    fixed seed (models.GENERATION_CONFIG), so its std is close to 0 for all of them and
+    fixed seed (config.GENERATION_CONFIG), so its std is close to 0 for all of them and
     would only add a constant. It shows how deterministic a model is, nothing more.
     Latency is reported but not scored either: local and cloud latencies are not
     comparable (hardware, model load times).

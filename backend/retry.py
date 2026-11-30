@@ -14,16 +14,13 @@ from typing import TypeVar
 import httpx
 from groq import APIConnectionError
 
+from config import ATTEMPTS_BY_PROVIDER
+
 log = logging.getLogger("retry")
 
 T = TypeVar("T")
 
 DEFAULT_ATTEMPTS = 4
-
-# Groq rate-limits (429) and usually recovers, so it gets more attempts. Ollama has no
-# rate limit: a timeout there means overload or low memory, and a long retry chain would
-# block the single Ollama slot (each attempt can take up to the full timeout).
-ATTEMPTS_BY_PROVIDER: dict[str, int] = {"groq": 4, "ollama": 2}
 DEFAULT_BASE_DELAY_S = 2.0
 DEFAULT_MAX_DELAY_S = 60.0
 
