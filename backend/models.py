@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from config import GENERATION_CONFIG, OLLAMA_BASE_URL, OLLAMA_TIMEOUT_S
+from config import GENERATION_CONFIG, GROQ_MODELS, OLLAMA_BASE_URL, OLLAMA_MODELS, OLLAMA_TIMEOUT_S
 
 log = logging.getLogger("models")
 
@@ -124,15 +124,13 @@ def build_default_models() -> list[BaseModel]:
     """
     models: list[BaseModel] = []
 
-    # Local models via Ollama. qwen2.5:7b is the judge (scoring.JUDGE_MODEL) and must
-    # stay out of this list: a model must not grade itself.
-    for ollama_name in ["llama3.1:8b", "mistral:7b"]:
+    # Local models via Ollama
+    for ollama_name in OLLAMA_MODELS:
         models.append(OllamaModel(ollama_name))
 
     # Cloud models (skip if key missing)
-    # Groq test models. Verify IDs against the /models endpoint: Groq retires models.
     if os.environ.get("GROQ_API_KEY"):
-        for groq_name in ["qwen/qwen3.8-27b", "allam-2-7b"]:
+        for groq_name in GROQ_MODELS:
             try:
                 models.append(GroqModel(groq_name))
             except Exception as e:

@@ -29,6 +29,11 @@ DB_PATH = Path(__file__).parent / "results" / "eval.db"
 
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
 
+# The models under test. The Groq models are only used when GROQ_API_KEY is set.
+# Verify Groq IDs against its /models endpoint: Groq retires models.
+OLLAMA_MODELS = ("llama3.1:8b", "mistral:7b")
+GROQ_MODELS = ("qwen/qwen3.8-27b", "allam-2-7b")
+
 # Per-request timeout for Ollama, for tested models and the judge. Covers loading the
 # model into memory plus generation.
 OLLAMA_TIMEOUT_S = 300.0
