@@ -1,9 +1,8 @@
 """
-Tests for database.py: status migration and leaderboard filtering.
+Tests for database.py: schema, stored fields and leaderboard filtering.
 Uses a temporary SQLite file, never the real eval.db.
 """
 
-import sqlite3
 
 import numpy as np
 import pytest
@@ -39,23 +38,6 @@ def _run(reps, status="completed"):
 def _add_scores(run_id, scores, model_id="m1", latency=1000.0):
     for i, sc in enumerate(scores):
         _add(run_id, i, sc, latency, model_id=model_id)
-
-
-def test_migration_adds_status_to_old_table(tmp_path, monkeypatch):
-    path = tmp_path / "old.db"
-    conn = sqlite3.connect(path)
-    conn.execute("""CREATE TABLE results (id INTEGER PRIMARY KEY, run_id INT, model_id TEXT,
-        task_id TEXT, run_index INT, model_answer TEXT, correctness_score REAL,
-        latency_ms REAL, cost_per_query REAL, scored_at TEXT)""")
-    conn.execute("INSERT INTO results (run_id, model_id, task_id, run_index) VALUES (1,'m','t',0)")
-    conn.commit()
-    conn.close()
-    monkeypatch.setattr(db, "DB_PATH", path)
-    db.init_db()
-    with db.get_connection() as c:
-        assert c.execute("SELECT status FROM results").fetchone()["status"] == "ok"
-        cols = {r["name"] for r in c.execute("PRAGMA table_info(results)")}
-    assert "cost_per_query" not in cols  # removed feature, dropped from old databases
 
 
 def test_init_db_twice_is_safe(tmp_db):
@@ -96,26 +78,6 @@ def test_create_run_stores_repetitions(tmp_db):
     run_id = db.create_run(repetitions=5)
     with db.get_connection() as c:
         assert c.execute("SELECT repetitions FROM runs WHERE id=?", (run_id,)).fetchone()[0] == 5
-
-
-def test_migration_derives_repetitions_for_old_runs(tmp_path, monkeypatch):
-    path = tmp_path / "old_runs.db"
-    conn = sqlite3.connect(path)
-    conn.execute("CREATE TABLE runs (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at TEXT, finished_at TEXT, status TEXT)")
-    conn.execute("""CREATE TABLE results (id INTEGER PRIMARY KEY, run_id INT, model_id TEXT,
-        task_id TEXT, run_index INT, model_answer TEXT, correctness_score REAL,
-        latency_ms REAL, cost_per_query REAL, scored_at TEXT)""")
-    conn.execute("INSERT INTO runs (status) VALUES ('completed')")
-    conn.execute("INSERT INTO runs (status) VALUES ('completed')")
-    for i in range(3):
-        conn.execute("INSERT INTO results (run_id, model_id, task_id, run_index) VALUES (1,'m','t',?)", (i,))
-    conn.commit()
-    conn.close()
-    monkeypatch.setattr(db, "DB_PATH", path)
-    db.init_db()
-    with db.get_connection() as c:
-        reps = {r["id"]: r["repetitions"] for r in c.execute("SELECT id, repetitions FROM runs")}
-    assert reps == {1: 3, 2: 1}  # run 2 has no results, falls back to 1
 
 
 def test_scope_last_uses_only_latest_completed_run(tmp_db):
@@ -225,25 +187,6 @@ TASK_ROW = {"id": "t1", "category": "factual", "prompt": "p",
             "reference_answer": "r", "scoring_method": "llm_judge"}
 
 
-def test_migration_adds_trace_columns(tmp_path, monkeypatch):
-    path = tmp_path / "old_trace.db"
-    conn = sqlite3.connect(path)
-    conn.execute("""CREATE TABLE results (id INTEGER PRIMARY KEY, run_id INT, model_id TEXT,
-        task_id TEXT, run_index INT, model_answer TEXT, correctness_score REAL,
-        latency_ms REAL, scored_at TEXT, status TEXT NOT NULL DEFAULT 'ok', error_message TEXT)""")
-    conn.execute("CREATE TABLE runs (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at TEXT, finished_at TEXT, status TEXT, repetitions INTEGER NOT NULL DEFAULT 1)")
-    conn.commit()
-    conn.close()
-    monkeypatch.setattr(db, "DB_PATH", path)
-    db.init_db()
-    db.init_db()  # a second start must not fail on existing columns
-    with db.get_connection() as c:
-        result_cols = {r["name"] for r in c.execute("PRAGMA table_info(results)")}
-        run_cols = {r["name"] for r in c.execute("PRAGMA table_info(runs)")}
-    assert set(db.RESULT_TRACE_COLUMNS) <= result_cols
-    assert {"tasks_per_category", "judge_model", "judge_prompt_hash"} <= run_cols
-
-
 def test_create_run_stores_task_limit_and_judge_model(tmp_db):
     run_id = db.create_run(repetitions=3, tasks_per_category=4, judge_model="qwen2.5:7b")
     with db.get_connection() as c:
@@ -308,23 +251,6 @@ def _dataset_run(dataset, scores, reps=1, status="completed", model_id="m1", tas
     for i, sc in enumerate(scores):
         db.insert_result(run_id, model_id, task_id, i, "ans", sc, 100.0)
     return run_id
-
-
-def test_old_databases_get_the_default_dataset(tmp_path, monkeypatch):
-    path = tmp_path / "old_ds.db"
-    conn = sqlite3.connect(path)
-    conn.execute("CREATE TABLE tasks (id TEXT PRIMARY KEY, category TEXT, prompt TEXT, reference_answer TEXT, scoring_method TEXT)")
-    conn.execute("INSERT INTO tasks VALUES ('t','c','p','r','exact_match')")
-    conn.execute("CREATE TABLE runs (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at TEXT, finished_at TEXT, status TEXT)")
-    conn.execute("INSERT INTO runs (status) VALUES ('completed')")
-    conn.commit()
-    conn.close()
-    monkeypatch.setattr(db, "DB_PATH", path)
-    db.init_db()
-    db.init_db()
-    with db.get_connection() as c:
-        assert c.execute("SELECT dataset FROM tasks").fetchone()[0] == db.DEFAULT_DATASET
-        assert c.execute("SELECT dataset FROM runs").fetchone()[0] == db.DEFAULT_DATASET
 
 
 def test_create_run_stores_the_dataset(tmp_db):
@@ -582,20 +508,6 @@ def test_new_run_gets_the_current_scoring_version(tmp_db):
 def test_list_runs_is_newest_first(tmp_db):
     newer = db.create_run()
     assert [r["id"] for r in db.list_runs()][:2] == [newer, tmp_db]
-
-
-def test_migration_adds_run_metadata_columns(tmp_path, monkeypatch):
-    path = tmp_path / "old_runs.db"
-    conn = sqlite3.connect(path)
-    conn.execute("CREATE TABLE runs (id INTEGER PRIMARY KEY AUTOINCREMENT, started_at TEXT, finished_at TEXT, status TEXT)")
-    conn.execute("INSERT INTO runs (status) VALUES ('completed')")
-    conn.commit()
-    conn.close()
-    monkeypatch.setattr(db, "DB_PATH", path)
-    db.init_db()
-    run = db.get_run(1)
-    assert run["generation_config"] is None
-    assert run["scoring_version"] is None
 
 
 # ---------------------------------------------------------------------------

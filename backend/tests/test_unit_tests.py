@@ -8,7 +8,6 @@ The timeout test lowers the limit, so the whole file stays fast.
 import asyncio
 import json
 import os
-import sqlite3
 import time
 
 import pytest
@@ -300,20 +299,6 @@ def test_changed_tests_flag_old_results_as_task_changed(tmp_db):
     result = db.get_run_results(run_id)[0]
     assert result["task_changed"] is True
     assert "tests" not in result
-
-
-def test_old_task_tables_get_the_tests_column(tmp_path, monkeypatch):
-    path = tmp_path / "old.db"
-    conn = sqlite3.connect(path)
-    conn.execute("CREATE TABLE tasks (id TEXT PRIMARY KEY, category TEXT, prompt TEXT, reference_answer TEXT, scoring_method TEXT)")
-    conn.commit()
-    conn.close()
-    monkeypatch.setattr(db, "DB_PATH", path)
-    db.init_db()
-    db.init_db()  # idempotent
-    with db.get_connection() as c:
-        cols = {row["name"] for row in c.execute("PRAGMA table_info(tasks)")}
-    assert "tests" in cols
 
 
 def test_evaluator_passes_tests_and_stores_the_summary_as_ok(monkeypatch):

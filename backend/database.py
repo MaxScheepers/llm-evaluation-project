@@ -24,7 +24,7 @@ MIN_REPS_FOR_CONSISTENCY = 3
 # Share of a model's results that must be valid (status 'ok') for it to be ranked.
 MIN_VALID_SHARE = 0.9
 
-# Dataset that tasks and runs belong to when none is given (and for rows from before datasets existed).
+# Dataset that tasks and runs belong to when none is given.
 DEFAULT_DATASET = "basic"
 
 # "all": every comparable run together.  "last": the newest comparable run.
@@ -100,66 +100,8 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_results_model  ON results(model_id);
             CREATE INDEX IF NOT EXISTS idx_results_task   ON results(task_id);
             CREATE INDEX IF NOT EXISTS idx_results_run    ON results(run_id);
+            CREATE INDEX IF NOT EXISTS idx_results_status ON results(status);
         """)
-        _migrate(conn)
-
-
-# Columns that record how a result came about. Old databases lack them; they stay NULL there.
-RESULT_TRACE_COLUMNS = {
-    "judge_correctness": "REAL",
-    "judge_completeness": "REAL",
-    "judge_clarity": "REAL",
-    "judge_reasoning": "TEXT",
-    "judge_model": "TEXT",
-    "judge_raw": "TEXT",
-    "task_hash": "TEXT",
-}
-
-
-def _migrate(conn: sqlite3.Connection) -> None:
-    """Add columns that older databases lack. Existing rows get status='ok'."""
-    cols = {row["name"] for row in conn.execute("PRAGMA table_info(results)")}
-    if "status" not in cols:
-        conn.execute("ALTER TABLE results ADD COLUMN status TEXT NOT NULL DEFAULT 'ok'")
-    if "error_message" not in cols:
-        conn.execute("ALTER TABLE results ADD COLUMN error_message TEXT")
-    for column, sql_type in RESULT_TRACE_COLUMNS.items():
-        if column not in cols:
-            conn.execute(f"ALTER TABLE results ADD COLUMN {column} {sql_type}")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_results_status ON results(status)")
-
-    if "cost_per_query" in cols:
-        # Cost tracking was removed. The column has a default, so a failed drop is harmless.
-        try:
-            conn.execute("ALTER TABLE results DROP COLUMN cost_per_query")
-        except sqlite3.OperationalError:
-            pass
-
-    run_cols = {row["name"] for row in conn.execute("PRAGMA table_info(runs)")}
-    if "repetitions" not in run_cols:
-        conn.execute("ALTER TABLE runs ADD COLUMN repetitions INTEGER NOT NULL DEFAULT 1")
-        # Old runs did not record it. Derive it from the stored repetition indexes.
-        conn.execute(
-            """UPDATE runs SET repetitions = COALESCE(
-                   (SELECT MAX(run_index) + 1 FROM results WHERE results.run_id = runs.id), 1)"""
-        )
-    if "tasks_per_category" not in run_cols:
-        conn.execute("ALTER TABLE runs ADD COLUMN tasks_per_category INTEGER")
-    if "judge_model" not in run_cols:
-        conn.execute("ALTER TABLE runs ADD COLUMN judge_model TEXT")
-    if "judge_prompt_hash" not in run_cols:
-        conn.execute("ALTER TABLE runs ADD COLUMN judge_prompt_hash TEXT")
-    if "generation_config" not in run_cols:
-        conn.execute("ALTER TABLE runs ADD COLUMN generation_config TEXT")
-    if "scoring_version" not in run_cols:
-        conn.execute("ALTER TABLE runs ADD COLUMN scoring_version INTEGER")
-    if "dataset" not in run_cols:
-        conn.execute(f"ALTER TABLE runs ADD COLUMN dataset TEXT NOT NULL DEFAULT '{DEFAULT_DATASET}'")
-    task_cols = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}
-    if "dataset" not in task_cols:
-        conn.execute(f"ALTER TABLE tasks ADD COLUMN dataset TEXT NOT NULL DEFAULT '{DEFAULT_DATASET}'")
-    if "tests" not in task_cols:
-        conn.execute("ALTER TABLE tasks ADD COLUMN tests TEXT")
 
 
 # ---------------------------------------------------------------------------
