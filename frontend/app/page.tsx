@@ -104,7 +104,7 @@ function Leaderboard() {
         </div>
         <RunButton
           onRunStart={() => setIsRunning(true)}
-          onRunComplete={() => {
+          onRunEnd={() => {
             setIsRunning(false);
             setRefreshKey((k) => k + 1);
             fetchLeaderboard();

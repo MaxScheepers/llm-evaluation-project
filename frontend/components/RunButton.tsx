@@ -1,18 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, Dataset, Run, RunConfig, RunPlan } from "@/lib/api";
 
 interface Props {
   onRunStart: () => void;
-  onRunComplete: () => void;
+  /** The run is over: completed, failed or cancelled. */
+  onRunEnd: () => void;
 }
 
 // How often a running evaluation is checked for completion. Runs take minutes, so a
 // slow poll is enough and keeps the backend log quiet.
 const POLL_INTERVAL_MS = 15000;
 
-export default function RunButton({ onRunStart, onRunComplete }: Props) {
+export default function RunButton({ onRunStart, onRunEnd }: Props) {
   const [isRunning, setIsRunning] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -20,34 +21,55 @@ export default function RunButton({ onRunStart, onRunComplete }: Props) {
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [plan, setPlan] = useState<RunPlan | null>(null);
   const [planError, setPlanError] = useState(false);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // The effects below outlive a render; the ref gives them the current callbacks, so a
+  // view changed during a run is the one that gets refreshed.
+  const callbacks = useRef({ onRunStart, onRunEnd });
+  useEffect(() => {
+    callbacks.current = { onRunStart, onRunEnd };
+  });
 
-  const stopPolling = useCallback(() => {
-    if (intervalRef.current) {
-      clearInterval(intervalRef.current);
-      intervalRef.current = null;
-    }
+  const markRunning = () => {
+    setIsRunning(true);
+    callbacks.current.onRunStart();
+  };
+
+  // A reload loses the local state, so ask the backend whether a run is in progress.
+  useEffect(() => {
+    let stale = false;
+    api
+      .runs()
+      .then((runs) => {
+        if (!stale && runs.some((r) => r.status === "running")) markRunning();
+      })
+      .catch(() => {
+        // backend not reachable: nothing to resume
+      });
+    return () => {
+      stale = true;
+    };
   }, []);
 
-  useEffect(() => () => stopPolling(), [stopPolling]);
-
-  const startPolling = useCallback(() => {
-    intervalRef.current = setInterval(async () => {
+  // Poll while a run is in progress.
+  useEffect(() => {
+    if (!isRunning) return;
+    let stale = false;
+    const interval = setInterval(async () => {
       try {
-        const runs: Run[] = await api.runs();
-        const latest = runs[0];
-        if (!latest) return;
-        if (latest.status === "completed" || latest.status === "failed") {
-          stopPolling();
-          setIsRunning(false);
-          if (latest.status === "completed") onRunComplete();
-          else setError("Run failed. Check backend logs.");
-        }
+        const [latest]: Run[] = await api.runs();
+        if (stale || !latest || latest.status === "running") return;
+        stale = true; // report the end only once
+        setIsRunning(false);
+        if (latest.status === "failed") setError("Run failed. Check backend logs.");
+        callbacks.current.onRunEnd();
       } catch {
         // network hiccup — keep polling
       }
     }, POLL_INTERVAL_MS);
-  }, [stopPolling, onRunComplete]);
+    return () => {
+      stale = true;
+      clearInterval(interval);
+    };
+  }, [isRunning]);
 
   const handleStartRun = async () => {
     setShowModal(false);
@@ -55,10 +77,10 @@ export default function RunButton({ onRunStart, onRunComplete }: Props) {
     try {
       const res = await api.triggerRun(config);
       if (res.status === 202) {
-        setIsRunning(true);
-        onRunStart();
-        startPolling();
+        markRunning();
       } else if (res.status === 409) {
+        // Started elsewhere (another tab): follow that run.
+        markRunning();
         setError("A run is already in progress.");
       } else {
         setError(`Unexpected response: ${res.status}`);
@@ -70,9 +92,15 @@ export default function RunButton({ onRunStart, onRunComplete }: Props) {
 
   const handleCancel = async () => {
     try {
-      await api.cancelRun();
-      stopPolling();
+      const res = await api.cancelRun();
+      // Not accepted: keep polling, which notices when the run is over.
+      if (!res.ok) {
+        setError(`Cancel failed: ${res.status}`);
+        return;
+      }
+      setError(null);
       setIsRunning(false);
+      callbacks.current.onRunEnd();
     } catch {
       setError("Could not reach the backend.");
     }
