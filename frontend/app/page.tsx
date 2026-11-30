@@ -117,7 +117,7 @@ function Leaderboard() {
           </p>
           <div className="mt-3 space-y-2">
             <ViewControls refreshKey={refreshKey} />
-            <p className="text-xs text-gray-500">{describeView(view, runs)}</p>
+            {!loadError && <p className="text-xs text-gray-500">{describeView(view, runs)}</p>}
           </div>
         </div>
         <RunButton

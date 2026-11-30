@@ -21,6 +21,7 @@ export default function RunButton({ onRunStart, onRunEnd }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [config, setConfig] = useState<RunConfig>({ dataset: "", repetitions: 1, tasks_per_category: 3 });
   const [datasets, setDatasets] = useState<Dataset[]>([]);
+  const [datasetsError, setDatasetsError] = useState<string | null>(null);
   const [plan, setPlan] = useState<RunPlan | null>(null);
   const [planError, setPlanError] = useState(false);
   // The effects below outlive a render; the ref gives them the current callbacks, so a
@@ -99,7 +100,17 @@ export default function RunButton({ onRunStart, onRunEnd }: Props) {
   };
 
   useEffect(() => {
-    if (showModal) api.datasets().then(setDatasets).catch(() => setDatasets([]));
+    if (!showModal) return;
+    api
+      .datasets()
+      .then((list) => {
+        setDatasets(list);
+        setDatasetsError(null);
+      })
+      .catch((e) => {
+        setDatasets([]);
+        setDatasetsError(errorText(e));
+      });
   }, [showModal]);
 
   // The estimate comes from the backend, so it uses the real model and task lists.
@@ -178,6 +189,7 @@ export default function RunButton({ onRunStart, onRunEnd }: Props) {
                   </option>
                 ))}
               </select>
+              {datasetsError && <p className="text-xs text-red-400 mt-2">{datasetsError}</p>}
             </div>
 
             {/* Repetitions */}

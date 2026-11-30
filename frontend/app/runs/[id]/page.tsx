@@ -30,7 +30,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   const runId = Number(use(params).id);
   const validId = Number.isInteger(runId) && runId > 0;
   const { data: detail, error } = useFetch(`runs/${runId}`, () =>
-    validId ? api.runDetail(runId) : Promise.reject(new Error("Invalid run id.")),
+    validId ? api.runDetail(runId) : Promise.resolve(null),
   );
   const [model, setModel] = useState("");
   const [category, setCategory] = useState("");
@@ -56,6 +56,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
     return Array.from(map.entries());
   }, [filtered, groupBy]);
 
+  if (!validId) return <p className="text-sm text-gray-400">Invalid run id.</p>;
   if (error !== null) {
     if (error instanceof ApiError && error.status === 404) {
       return <p className="text-sm text-gray-400">Run {runId} not found.</p>;

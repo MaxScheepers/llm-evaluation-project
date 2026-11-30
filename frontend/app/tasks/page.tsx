@@ -59,7 +59,7 @@ export default function TasksPage() {
             {categories.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </label>
-        <span className="text-xs text-gray-500">{shown.length} tasks</span>
+        {tasks && <span className="text-xs text-gray-500">{shown.length} tasks</span>}
       </div>
 
       {error !== null && <LoadError message={errorText(error)} />}
