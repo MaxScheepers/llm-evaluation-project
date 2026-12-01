@@ -42,7 +42,7 @@ and RAM. The project was developed on a machine with 16 GB of RAM.
 ## 2. Clone the repository
 
 ```bash
-git clone git@github.com:MaxScheepers/llm-evaluation-project.git
+git clone https://github.com/MaxScheepers/llm-evaluation-project.git
 cd llm-evaluation-project
 ```
 
@@ -102,9 +102,8 @@ list if a Groq model fails.
 just build
 ```
 
-This is `docker compose up --build`. The first build is slow because the backend image installs
-`sentence-transformers` (with the CPU build of PyTorch) and downloads the `all-MiniLM-L6-v2` embedding model, which is
-used for the `embedding_similarity` scoring method. Later builds reuse Docker's cache.
+This is `docker compose up --build`. The first build takes longer, because it downloads the base
+images and installs all dependencies. Later builds reuse Docker's cache.
 
 When both containers are up, open **http://localhost:3000**. Both ports are bound to `127.0.0.1`: the
 app has no login and is reachable from your own machine only.
@@ -178,9 +177,11 @@ The frontend talks to the backend at `http://localhost:8000` (`NEXT_PUBLIC_API_U
 Notes:
 
 - A start with few repetitions and tasks is quick. Try 1 repetition and 2 tasks first.
+- Judged tasks take the longest: the judge needed about 19 seconds per answer on the machine used
+  for development. Keep the computer awake during a long run.
 - All models run with temperature 0 and a fixed seed, so repetitions mostly repeat the same answer.
   From 3 repetitions the UI shows consistency (the spread across repetitions) as a determinism
-  check. It never changes the score, which is the correctness alone.
+  check. It never changes the score.
 - With fewer tasks per category than the dataset has, each run picks the tasks that have been
   evaluated in the fewest completed runs of that dataset, so repeated small runs rotate through it.
 - Only one run can be active at a time. You can cancel a running evaluation in the UI.
@@ -209,20 +210,22 @@ A task is a JSON object:
 | `reference_answer` | What a correct answer looks like |
 | `scoring_method` | One of the five methods below |
 | `tests` | Only for `unit_tests`: a non-empty list of `assert` statements (strings) |
+| `must` | Only for `llm_judge`: a non-empty list of things the answer has to do (strings) |
+| `must_not` | Only for `llm_judge`, optional: a list of things the answer must not do (strings) |
 
 Scoring methods (all give a score from 0 to 5):
 
 | Method | How it scores |
 |--------|---------------|
-| `exact_match` | 5 if the reference appears in the answer as whole words, else 0. Alternatives with `\|` (for example `8\|eight`). |
+| `final_answer` | The last line of the answer must be `Answer: <value>` (ask for it in the prompt). 5 if the value equals the reference, else 0. Numbers are compared as numbers (`4` equals `4.00`, sign and decimal point count). Alternatives with `\|` (for example `8\|eight`). |
+| `exact_match` | 5 if the reference appears in the answer as whole words, else 0. Not used by the shipped datasets: it also counts a value that is only mentioned, and it ignores signs and decimal points. |
 | `label_match` | 5 only if the whole answer is one of the allowed labels (`\|`-separated), else 0. For classification. |
-| `embedding_similarity` | Cosine similarity between answer and reference (sentence-transformers), rescaled to 0–5. |
-| `llm_judge` | A local Ollama model rates correctness, completeness and clarity against the reference. |
+| `llm_judge` | A local Ollama model checks the `must` and `must_not` items and rates clarity in one call; the code computes the score (see the [README](README.md#llm-judge)). It does not see the reference answer. |
 | `unit_tests` | For code tasks: the model's code runs against the task's `tests`. Score = passed asserts / total × 5. It runs in a separate Python process (isolated mode, empty environment, 5 s timeout). This limits damage from broken code but is not a full sandbox. |
 
 The backend reads the dataset files on every request and syncs them into the database at startup. If
 a file is invalid (missing key, unknown `scoring_method`, duplicate id, `label_match` without a
-label, `unit_tests` without a valid `tests` list), the backend does not start up and logs the reason. If you change a task after runs exist, the old results stay in the
+label, `unit_tests` without a valid `tests` list, `llm_judge` without a valid checklist), the backend does not start up and logs the reason. If you change a task after runs exist, the old results stay in the
 database and are marked "task changed". Reset the results for a clean start.
 
 If the judge cannot produce a valid score, the result is stored with `status='judge_error'` and
@@ -242,8 +245,17 @@ pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-`requirements-dev.txt` includes `requirements.txt`, so the first install also pulls
-`sentence-transformers` and PyTorch.
+`requirements-dev.txt` includes `requirements.txt`. The tests need no Ollama and no API key.
+
+To compare the judge with the reference labels in `data/judge_validation/` (see the
+[README](README.md#how-good-is-the-judge)), stay in `backend/`:
+
+```bash
+python validate_judge.py report test   # metrics of the saved predictions
+python validate_judge.py test          # ask the judge again: needs Ollama, takes about 35 minutes
+```
+
+The second command overwrites the saved predictions.
 
 ---
 
