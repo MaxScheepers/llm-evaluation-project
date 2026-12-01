@@ -60,7 +60,7 @@ Open `.env` and set your keys:
 |----------|----------|---------|
 | `GROQ_API_KEY` | No | Enables the Groq cloud models. Without it, they are skipped and only the local models run. Get a free key at [console.groq.com](https://console.groq.com/keys). |
 | `OLLAMA_BASE_URL` | No | Only if Ollama runs on another host or port. Inside Docker this value is ignored: `docker-compose.yml` sets `OLLAMA_BASE_URL` to `http://host.docker.internal:11434` itself, and that setting wins. To change it for the containers, edit `docker-compose.yml`. |
-| `JUDGE_MODEL` | No | The Ollama model that grades answers. Default: `qwen2.5:7b`. It must not be one of the tested models. |
+| `JUDGE_MODEL` | No | The Ollama model that grades answers. Default: `qwen2.5:7b`. Do not set it to a tested model: the app does not check this. After a change, "Last Run" and "All Runs" leave out judged results of the previous judge. |
 
 The file `.env` is listed in `.gitignore`. Never commit it.
 
@@ -179,8 +179,8 @@ Notes:
 - A start with few repetitions and tasks is quick. Try 1 repetition and 2 tasks first.
 - Judged tasks take the longest: the judge needed about 19 seconds per answer on the machine used
   for development. Keep the computer awake during a long run.
-- All models run with temperature 0 and a fixed seed, so repetitions mostly repeat the same answer.
-  From 3 repetitions the UI shows consistency (the spread across repetitions) as a determinism
+- All models run with temperature 0, a fixed seed and at most 1024 output tokens
+  (`GENERATION_CONFIG` in `backend/config.py`), so repetitions mostly repeat the same answer. From 3 repetitions the UI shows consistency (the spread across repetitions) as a determinism
   check. It never changes the score.
 - With fewer tasks per category than the dataset has, each run picks the tasks that have been
   evaluated in the fewest completed runs of that dataset, so repeated small runs rotate through it.
@@ -208,7 +208,7 @@ A task is a JSON object:
 | `category` | Used to group tasks and to limit tasks per category |
 | `prompt` | Sent to the model unchanged |
 | `reference_answer` | What a correct answer looks like |
-| `scoring_method` | One of the five methods below |
+| `scoring_method` | One of the four methods below |
 | `tests` | Only for `unit_tests`: a non-empty list of `assert` statements (strings) |
 | `must` | Only for `llm_judge`: a non-empty list of things the answer has to do (strings) |
 | `must_not` | Only for `llm_judge`, optional: a list of things the answer must not do (strings) |
@@ -218,15 +218,19 @@ Scoring methods (all give a score from 0 to 5):
 | Method | How it scores |
 |--------|---------------|
 | `final_answer` | The last line of the answer must be `Answer: <value>` (ask for it in the prompt). 5 if the value equals the reference, else 0. Numbers are compared as numbers (`4` equals `4.00`, sign and decimal point count). Alternatives with `\|` (for example `8\|eight`). |
-| `exact_match` | 5 if the reference appears in the answer as whole words, else 0. Not used by the shipped datasets: it also counts a value that is only mentioned, and it ignores signs and decimal points. |
 | `label_match` | 5 only if the whole answer is one of the allowed labels (`\|`-separated), else 0. For classification. |
 | `llm_judge` | A local Ollama model checks the `must` and `must_not` items and rates clarity in one call; the code computes the score (see the [README](README.md#llm-judge)). It does not see the reference answer. |
 | `unit_tests` | For code tasks: the model's code runs against the task's `tests`. Score = passed asserts / total × 5. It runs in a separate Python process (isolated mode, empty environment, 5 s timeout). This limits damage from broken code but is not a full sandbox. |
 
 The backend reads the dataset files on every request and syncs them into the database at startup. If
 a file is invalid (missing key, unknown `scoring_method`, duplicate id, `label_match` without a
-label, `unit_tests` without a valid `tests` list, `llm_judge` without a valid checklist), the backend does not start up and logs the reason. If you change a task after runs exist, the old results stay in the
-database and are marked "task changed". Reset the results for a clean start.
+label, `unit_tests` without a valid `tests` list, `llm_judge` without a valid checklist), the backend
+does not start up and logs the reason.
+
+If you edit or remove a task after runs exist, the old results stay in the database. "Last Run" and
+"All Runs" leave them out, and a single run still shows them. The database learns about a changed
+dataset when the backend starts or a run starts, so restart the backend (`just restart`) after an
+edit.
 
 If the judge cannot produce a valid score, the result is stored with `status='judge_error'` and
 excluded from the statistics. There is no fallback.

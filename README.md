@@ -4,6 +4,11 @@ Compare local and cloud LLMs on the same tasks and see the results in a leaderbo
 
 **Stack:** Python · FastAPI · SQLite · Next.js · Docker · Ollama · Groq
 
+> **Status: work in progress.** The app, the scoring and the leaderboard work. The
+> results are **not final**: the judge has known errors and 10 tasks were replaced and
+> not run yet. See [Current status and known issues](#current-status-and-known-issues)
+> before reading any score.
+
 ## Why this project
 
 There are many LLMs, and it is hard to know which one fits a specific use case. Public
@@ -79,10 +84,18 @@ that were tested the least so far, so repeated small runs cover the whole datase
 
 ### Fair comparison
 
-Every model gets the same prompts and the same settings (`temperature 0`, fixed seed).
+Every model gets the same prompts and the same three settings: `temperature 0`, a fixed
+seed and at most 1024 output tokens. Other sampling settings stay at each provider's
+default. The token limit counts tokens, and each model splits text differently, so it does
+not mean the same text length for every model. An answer that reaches the limit is scored
+as it is and marked as cut off.
+
 Failed calls are retried (up to 4 tries for Groq, 2 for Ollama), and each provider gets
-only one call at a time, so cloud rate limits are respected. Latency is shown, but it is not part of the score, because local and cloud
-speeds depend on different hardware and cannot be compared.
+only one call at a time to stay within cloud rate limits.
+
+The leaderboard shows the median latency, so a few very slow calls do not decide the
+value. Latency is not part of the score: local and cloud speeds depend on different
+hardware and cannot be compared. Local times can also include loading the model.
 
 ### Scoring
 
@@ -96,8 +109,8 @@ speeds depend on different hardware and cannot be compared.
 `final_answer` compares only the stated result, so a right value that is merely mentioned
 ("Sydney, not Canberra") does not count, and sign and decimal point matter. It also
 measures whether a model follows the format: a correct answer without the `Answer:` line
-scores 0. The code also contains a simpler method, `exact_match`, which no current task
-uses. It ignores signs and decimal points, so prefer `final_answer`.
+scores 0. For each such 0, the app also records why: the line is missing, the value is
+followed by extra text, or the value is wrong. This label never changes a score.
 
 ### LLM judge
 
@@ -184,17 +197,70 @@ tasks within each category (bootstrap). If all task scores are pass or fail (0 o
 Wilson interval is used instead. Models are also compared task by task. Models that cannot
 be told apart share a rank. With fewer than 10 tasks, no interval is shown.
 
+**How to read the rank.** A model's rank is 1 plus the number of models that are clearly
+better than it. "Clearly better" means: in the paired resampling, the lower end of the 95%
+range of the score difference is above 0. The rank is therefore not a running number, and
+each pair of models is judged on its own. Ranks such as 1, 1, 2, 4 are possible: two models
+have no clearly better model, the third has one, and the fourth has three. So two models
+can have different ranks although they cannot be told apart from each other. The tests are
+not corrected for multiple comparisons.
+
 Consistency (how much a model's answers differ between repetitions) is shown from three
 repetitions. It is not part of the score. With `temperature 0`, most models repeat
 themselves, so it works as a check for determinism.
 
 ### Traceability
 
-Every result stores a hash of its task, and the app marks results whose task was edited
-later. Every run stores the scoring version, the judge model and a hash of the judge
-prompt. Runs made with an older scoring version are left out of the leaderboards. A
-changed judge model or prompt is not flagged automatically, so compare them on the run
-page if you change them.
+Every result stores a hash of its task. Every run stores the scoring version, the judge
+model and a hash of the judge prompt. "Last Run" and "All Runs" only combine results that
+can be compared. They leave out:
+
+- runs that did not complete or were made with another scoring version,
+- results whose task was edited or removed since,
+- judged results from another judge model or judge prompt.
+
+The leaderboard says how many results the last two rules left out. A single run still shows
+all its results.
+
+## Current status and known issues
+
+State of the project at the time of writing. I list the problems here because I know
+about them and do not want a reader to find them first.
+
+**What works.** Running evaluations, the four scoring methods, the
+leaderboard with confidence intervals and ranks, run pages with every verdict, exports,
+and the traceability rules above. The backend has an automated test suite (333 tests).
+
+**Known issues**
+
+1. **Results are not final.** I replaced 10 of the 40 `basic` tasks (5 reasoning and 5
+   code tasks) with harder ones, because the old ones no longer separated the models. I
+   chose the new tasks by difficulty before running any model on them, but I knew the old
+   results. The new tasks have **no results yet**. Results of the replaced tasks are left
+   out of "Last Run" and "All Runs", so the `basic` leaderboard currently covers only the
+   30 unchanged tasks. On those, one model reaches the top score, which is a sign that
+   they are too easy. `bank_support` is unchanged.
+2. **The judge can change the order of models.** The accuracy numbers above are for single
+   items. I have not measured the effect on the ranking. A rough check is a warning: I
+   had a strong model correct only the clearest judge errors in `bank_support`, without
+   blind labelling and without human labels (46 of 272 judged results). With these
+   corrections, the two top models moved apart from 3.86 vs 3.81 to about 4.66 vs 3.15.
+   So the gaps between models in `bank_support` are **not reliable**, and the stored
+   scores can hide real differences.
+3. **The rank is too optimistic for few tasks.** A model counts as "clearly better" when
+   the lower end of the paired confidence range is above 0. Four tasks that all favour
+   one model are enough, although an exact test on such data gives p = 0.125. Ranks can
+   therefore separate models that the data does not separate. A paired permutation test
+   would be more careful.
+4. **Not tested end to end after the last changes.** The unit tests cover storing the
+   finish reason and the score details, but I have not made a full evaluation run with
+   the current code. I also have not checked how Groq counts the 1024-token limit against
+   its rate limits in a full run. The "cut off" mark and the scoring note in the UI have
+   not been seen with real data.
+5. **No results section.** This README does not show a table of results yet, because the
+   scores are not final (see 1 and 2).
+6. **Format failures are not summed up per model.** Each answer shows why a `final_answer`
+   score is 0, but there is no count per model in the UI yet.
 
 ## Limitations
 
@@ -220,7 +286,19 @@ page if you change them.
 
 ## Next steps
 
-For the judge, in this order:
+Planned order:
+
+1. **Stronger cloud judge.** Add OpenRouter as a provider and use a judge from a model
+   family that is not in the ranking (to avoid self-preference). Check each candidate
+   against the same Opus labels, and keep the local judge as an option. This changes the
+   judge model, so old judged results would drop out of the combined views, as intended.
+2. **More careful ranking:** replace the "clearly better" rule by a paired permutation
+   test (issue 3).
+3. **New full run** on both datasets, so the 10 new tasks have results.
+4. **Judge labels on the new answers**, then add a results section to this README.
+5. **Format failures per model** in the UI.
+
+Further judge ideas, in this order:
 
 1. **Better test data:** new answers with many more violations, and some human labels to
    check the Opus labels. The current test set has been used, so without new data an
