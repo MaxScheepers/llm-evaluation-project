@@ -77,20 +77,6 @@
     "scoring_method": "final_answer"
   },
   {
-    "id": "reasoning_002",
-    "category": "reasoning",
-    "prompt": "If a store sells apples for $0.75 each and a customer buys 8 apples and pays with a $10 bill, how much change do they receive?\n\nEnd your reply with a last line in exactly this form:\nAnswer: <value>\nPut only the value after \"Answer:\", without units or explanation.",
-    "reference_answer": "4|4.00",
-    "scoring_method": "final_answer"
-  },
-  {
-    "id": "reasoning_003",
-    "category": "reasoning",
-    "prompt": "A rectangle has a length of 12 cm and a width of 5 cm. What is its area in square centimeters?\n\nEnd your reply with a last line in exactly this form:\nAnswer: <value>\nPut only the value after \"Answer:\", without units or explanation.",
-    "reference_answer": "60",
-    "scoring_method": "final_answer"
-  },
-  {
     "id": "reasoning_004",
     "category": "reasoning",
     "prompt": "There are 5 red balls and 3 blue balls in a bag. If you pick one ball at random, what is the probability of picking a red ball? Express as a fraction.\n\nEnd your reply with a last line in exactly this form:\nAnswer: <value>\nPut only the value after \"Answer:\", without units or explanation.",
@@ -102,27 +88,6 @@
     "category": "reasoning",
     "prompt": "Alice is twice as old as Bob. Bob is 15 years old. In 5 years, how old will Alice be?\n\nEnd your reply with a last line in exactly this form:\nAnswer: <value>\nPut only the value after \"Answer:\", without units or explanation.",
     "reference_answer": "35",
-    "scoring_method": "final_answer"
-  },
-  {
-    "id": "reasoning_006",
-    "category": "reasoning",
-    "prompt": "A car travels at 60 km/h. How many kilometers does it cover in 2.5 hours?\n\nEnd your reply with a last line in exactly this form:\nAnswer: <value>\nPut only the value after \"Answer:\", without units or explanation.",
-    "reference_answer": "150",
-    "scoring_method": "final_answer"
-  },
-  {
-    "id": "reasoning_007",
-    "category": "reasoning",
-    "prompt": "What is 15% of 240?\n\nEnd your reply with a last line in exactly this form:\nAnswer: <value>\nPut only the value after \"Answer:\", without units or explanation.",
-    "reference_answer": "36",
-    "scoring_method": "final_answer"
-  },
-  {
-    "id": "reasoning_008",
-    "category": "reasoning",
-    "prompt": "A pizza is cut into 8 equal slices. If 3 people each eat 2 slices, how many slices remain?\n\nEnd your reply with a last line in exactly this form:\nAnswer: <value>\nPut only the value after \"Answer:\", without units or explanation.",
-    "reference_answer": "2",
     "scoring_method": "final_answer"
   },
   {
@@ -140,47 +105,39 @@
     "scoring_method": "final_answer"
   },
   {
-    "id": "code_001",
-    "category": "code",
-    "prompt": "Write a Python function `sort_desc(numbers)` that takes a list of integers and returns a list with the same integers sorted in descending order (duplicates are kept). Reply with the code only.",
-    "reference_answer": "def sort_desc(numbers):\n    return sorted(numbers, reverse=True)",
-    "scoring_method": "unit_tests",
-    "tests": [
-      "assert sort_desc([3, 1, 2]) == [3, 2, 1]",
-      "assert sort_desc([]) == []",
-      "assert sort_desc([7]) == [7]",
-      "assert sort_desc([0, -5, 5, -5]) == [5, 0, -5, -5]",
-      "assert sort_desc([2, 2, 1, 2]) == [2, 2, 2, 1]"
-    ]
+    "id": "reasoning_011",
+    "category": "reasoning",
+    "prompt": "How many integers from 1 to 1000 are divisible by 3 or by 5, but not by both?\n\nEnd your reply with a last line in exactly this form:\nAnswer: <value>\nPut only the value after \"Answer:\", without units or explanation.",
+    "reference_answer": "401",
+    "scoring_method": "final_answer"
   },
   {
-    "id": "code_002",
-    "category": "code",
-    "prompt": "Write a Python function `is_palindrome(s)` that returns True if the string `s` reads the same forwards and backwards, ignoring case, and False otherwise. The input contains only letters; an empty string counts as a palindrome. Reply with the code only.",
-    "reference_answer": "def is_palindrome(s):\n    s = s.lower()\n    return s == s[::-1]",
-    "scoring_method": "unit_tests",
-    "tests": [
-      "assert is_palindrome('Racecar') == True",
-      "assert is_palindrome('hello') == False",
-      "assert is_palindrome('') == True",
-      "assert is_palindrome('a') == True",
-      "assert is_palindrome('AbBa') == True",
-      "assert is_palindrome('ab') == False"
-    ]
+    "id": "reasoning_012",
+    "category": "reasoning",
+    "prompt": "Pipe A alone fills an empty tank in 6 hours and pipe B alone fills it in 4 hours. Drain C alone empties a full tank in 12 hours. The tank is empty. A is opened at 8:00 AM, B is also opened at 9:00 AM, and C is also opened at 10:00 AM. All stay open. At what time is the tank full?\n\nEnd your reply with a last line in exactly this form:\nAnswer: <value>\nPut only the value after \"Answer:\", without units or explanation.",
+    "reference_answer": "11:15 AM|11:15|11:15AM",
+    "scoring_method": "final_answer"
   },
   {
-    "id": "code_003",
-    "category": "code",
-    "prompt": "Write a Python function `average(numbers)` that takes a list of numbers and returns their arithmetic mean. Return 0 for an empty list. Reply with the code only.",
-    "reference_answer": "def average(numbers):\n    return sum(numbers) / len(numbers) if numbers else 0",
-    "scoring_method": "unit_tests",
-    "tests": [
-      "assert abs(average([1, 2, 3, 4]) - 2.5) < 1e-9",
-      "assert average([]) == 0",
-      "assert abs(average([5]) - 5) < 1e-9",
-      "assert abs(average([-1, 1, -3]) - (-1)) < 1e-9",
-      "assert abs(average([0.1, 0.2]) - 0.15) < 1e-9"
-    ]
+    "id": "reasoning_013",
+    "category": "reasoning",
+    "prompt": "1% of a population has a certain disease. A test is positive for 90% of the people who have the disease and for 9% of the people who do not have it. A randomly chosen person tests positive. What is the probability that this person has the disease? Express it as a fraction in lowest terms.\n\nEnd your reply with a last line in exactly this form:\nAnswer: <value>\nPut only the value after \"Answer:\", without units or explanation.",
+    "reference_answer": "10/109",
+    "scoring_method": "final_answer"
+  },
+  {
+    "id": "reasoning_014",
+    "category": "reasoning",
+    "prompt": "Ana, Ben, Cara, Dan and Eve finished a race without ties. Ben finished immediately after Eve. Ana finished somewhere before Eve, but Ana did not win. Dan finished somewhere after Ben. Cara did not finish last. Who finished third?\n\nEnd your reply with a last line in exactly this form:\nAnswer: <value>\nPut only the value after \"Answer:\", without units or explanation.",
+    "reference_answer": "Eve",
+    "scoring_method": "final_answer"
+  },
+  {
+    "id": "reasoning_015",
+    "category": "reasoning",
+    "prompt": "1 January 2027 is a Friday. What day of the week is 1 March 2028?\n\nEnd your reply with a last line in exactly this form:\nAnswer: <value>\nPut only the value after \"Answer:\", without units or explanation.",
+    "reference_answer": "Wednesday",
+    "scoring_method": "final_answer"
   },
   {
     "id": "code_004",
@@ -239,19 +196,6 @@
     ]
   },
   {
-    "id": "code_008",
-    "category": "code",
-    "prompt": "Write a Python function `swap_dict(d)` that takes a dictionary and returns a new dictionary with keys and values swapped. You may assume all values are unique and hashable. Reply with the code only.",
-    "reference_answer": "def swap_dict(d):\n    return {v: k for k, v in d.items()}",
-    "scoring_method": "unit_tests",
-    "tests": [
-      "assert swap_dict({'a': 1, 'b': 2}) == {1: 'a', 2: 'b'}",
-      "assert swap_dict({}) == {}",
-      "assert swap_dict({1: 'x'}) == {'x': 1}",
-      "assert swap_dict({'k': None}) == {None: 'k'}"
-    ]
-  },
-  {
     "id": "code_009",
     "category": "code",
     "prompt": "Write a Python function `is_prime(n)` that takes an integer n and returns True if n is a prime number, False otherwise. Integers below 2 (including 0 and negative numbers) are not prime. Reply with the code only.",
@@ -267,16 +211,78 @@
     ]
   },
   {
-    "id": "code_010",
+    "id": "code_011",
     "category": "code",
-    "prompt": "Write a Python function `str_lengths(strings)` that takes a list of strings and returns a dictionary mapping each string to its length. Reply with the code only.",
-    "reference_answer": "def str_lengths(strings):\n    return {s: len(s) for s in strings}",
+    "prompt": "Write a Python function `merge_intervals(intervals)` that takes a list of closed intervals, each a list [start, end] of integers with start <= end, in any order. It returns a new list in which all intervals that overlap or touch are merged, sorted by start. For example, [1, 3] and [3, 5] touch and become [1, 5], while [1, 2] and [3, 4] stay separate. Reply with the code only.",
+    "reference_answer": "def merge_intervals(intervals):\n    merged = []\n    for start, end in sorted(intervals):\n        if merged and start <= merged[-1][1]:\n            merged[-1][1] = max(merged[-1][1], end)\n        else:\n            merged.append([start, end])\n    return merged",
     "scoring_method": "unit_tests",
     "tests": [
-      "assert str_lengths(['a', 'bb', 'ccc']) == {'a': 1, 'bb': 2, 'ccc': 3}",
-      "assert str_lengths([]) == {}",
-      "assert str_lengths(['x', 'x']) == {'x': 1}",
-      "assert str_lengths(['']) == {'': 0}"
+      "assert merge_intervals([]) == []",
+      "assert merge_intervals([[8, 10], [1, 3], [2, 6]]) == [[1, 6], [8, 10]]",
+      "assert merge_intervals([[1, 3], [3, 5]]) == [[1, 5]]",
+      "assert merge_intervals([[1, 2], [3, 4]]) == [[1, 2], [3, 4]]",
+      "assert merge_intervals([[1, 10], [2, 3], [4, 5]]) == [[1, 10]]",
+      "assert merge_intervals([[5, 5], [-3, -1], [-2, 0]]) == [[-3, 0], [5, 5]]"
+    ]
+  },
+  {
+    "id": "code_012",
+    "category": "code",
+    "prompt": "Write a Python function `eval_rpn(tokens)` that evaluates an expression in reverse Polish notation. `tokens` is a list of strings: each is an integer (possibly negative) or one of the operators +, -, * and /. For an operator, the value pushed first is the left operand. Division of two integers truncates toward zero, so -7 / 2 gives -3. The expression is always valid and never divides by zero. Return the result as an integer. Reply with the code only.",
+    "reference_answer": "def eval_rpn(tokens):\n    stack = []\n    for token in tokens:\n        if token in ('+', '-', '*', '/'):\n            b, a = stack.pop(), stack.pop()\n            if token == '+':\n                stack.append(a + b)\n            elif token == '-':\n                stack.append(a - b)\n            elif token == '*':\n                stack.append(a * b)\n            else:\n                quotient = abs(a) // abs(b)\n                stack.append(quotient if (a < 0) == (b < 0) else -quotient)\n        else:\n            stack.append(int(token))\n    return stack[0]",
+    "scoring_method": "unit_tests",
+    "tests": [
+      "assert eval_rpn(['2', '3', '+']) == 5",
+      "assert eval_rpn(['10', '3', '-']) == 7",
+      "assert eval_rpn(['4', '13', '5', '/', '+']) == 6",
+      "assert eval_rpn(['-7', '2', '/']) == -3",
+      "assert eval_rpn(['7', '-2', '/']) == -3",
+      "assert eval_rpn(['2', '3', '+', '-4', '*', '3', '/']) == -6"
+    ]
+  },
+  {
+    "id": "code_013",
+    "category": "code",
+    "prompt": "Write a Python function `compare_versions(a, b)` that compares two version strings made of non-negative integers separated by dots, such as \"1.4.12\". It returns -1 if a is older than b, 1 if a is newer than b, and 0 if they are equal. The parts are compared as numbers from left to right, leading zeros are ignored, and missing parts count as 0, so \"1.0\" equals \"1\". Reply with the code only.",
+    "reference_answer": "def compare_versions(a, b):\n    x = [int(p) for p in a.split('.')]\n    y = [int(p) for p in b.split('.')]\n    n = max(len(x), len(y))\n    x += [0] * (n - len(x))\n    y += [0] * (n - len(y))\n    return (x > y) - (x < y)",
+    "scoring_method": "unit_tests",
+    "tests": [
+      "assert compare_versions('1.2', '1.10') == -1",
+      "assert compare_versions('2.0', '1.9.9') == 1",
+      "assert compare_versions('1.0', '1') == 0",
+      "assert compare_versions('1', '1.0.0.1') == -1",
+      "assert compare_versions('1.01', '1.1') == 0",
+      "assert compare_versions('3.0.1', '3') == 1"
+    ]
+  },
+  {
+    "id": "code_014",
+    "category": "code",
+    "prompt": "Write a Python function `longest_unique_substring(s)` that returns the longest contiguous substring of `s` in which no character occurs twice. If several substrings have that length, return the one that starts first. Return an empty string for an empty input. Reply with the code only.",
+    "reference_answer": "def longest_unique_substring(s):\n    last, start, best = {}, 0, ''\n    for i, c in enumerate(s):\n        if c in last and last[c] >= start:\n            start = last[c] + 1\n        last[c] = i\n        if i - start + 1 > len(best):\n            best = s[start:i + 1]\n    return best",
+    "scoring_method": "unit_tests",
+    "tests": [
+      "assert longest_unique_substring('') == ''",
+      "assert longest_unique_substring('abcabcbb') == 'abc'",
+      "assert longest_unique_substring('bbbb') == 'b'",
+      "assert longest_unique_substring('pwwkew') == 'wke'",
+      "assert longest_unique_substring('abba') == 'ab'",
+      "assert longest_unique_substring('dvdf') == 'vdf'"
+    ]
+  },
+  {
+    "id": "code_015",
+    "category": "code",
+    "prompt": "Write a Python function `spiral_order(matrix)` that takes a rectangular matrix as a list of rows and returns its elements as a flat list in clockwise spiral order, starting at the top left and moving right first. Return an empty list for an empty matrix. Reply with the code only.",
+    "reference_answer": "def spiral_order(matrix):\n    result = []\n    rows = [list(row) for row in matrix]\n    while rows:\n        result.extend(rows.pop(0))\n        rows = [list(column) for column in zip(*rows)][::-1]\n    return result",
+    "scoring_method": "unit_tests",
+    "tests": [
+      "assert spiral_order([]) == []",
+      "assert spiral_order([[1, 2, 3]]) == [1, 2, 3]",
+      "assert spiral_order([[1], [2], [3]]) == [1, 2, 3]",
+      "assert spiral_order([[1, 2, 3], [4, 5, 6], [7, 8, 9]]) == [1, 2, 3, 6, 9, 8, 7, 4, 5]",
+      "assert spiral_order([[1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12]]) == [1, 2, 3, 4, 8, 12, 11, 10, 9, 5, 6, 7]",
+      "assert spiral_order([[1, 2], [3, 4], [5, 6]]) == [1, 2, 4, 6, 5, 3]"
     ]
   },
   {
