@@ -42,11 +42,15 @@ OLLAMA_TIMEOUT_S = 300.0
 # that no model grades itself. Pull with: ollama pull qwen2.5:7b
 JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "qwen2.5:7b")
 
-# Sampling settings for every model under test, local and cloud alike, so that the
-# comparison is fair (Ollama would otherwise sample at its default temperature 0.8).
-# A run stores this dict. With temperature 0 the consistency metric checks how
-# deterministic a model is rather than how much its answers vary.
-GENERATION_CONFIG: dict[str, float | int] = {"temperature": 0.0, "seed": 42}
+# Generation settings for every model under test, local and cloud alike, so that the
+# comparison is fair (Ollama would otherwise sample at its default temperature 0.8 and
+# has no output limit by default). max_output_tokens is a safety limit well above the
+# length these tasks need; it does not mean the same text length for every model, because
+# their tokenizers differ. Each connector in models.py maps it to its API's name. All
+# other sampling settings keep the provider's default. A run stores this dict. With
+# temperature 0 the consistency metric checks how deterministic a model is rather than how
+# much its answers vary.
+GENERATION_CONFIG: dict[str, float | int] = {"temperature": 0.0, "seed": 42, "max_output_tokens": 1024}
 
 # ---------------------------------------------------------------------------
 # Runs

@@ -1,4 +1,4 @@
-import { JudgeFields, ResultStatus, UnitTestCase } from "@/lib/api";
+import { FailureType, JudgeFields, ResultStatus, UnitTestCase } from "@/lib/api";
 import { fmt } from "@/lib/format";
 import { Block, TEXT_BLOCK } from "@/components/ui";
 
@@ -14,8 +14,17 @@ export interface ResultLike extends JudgeFields {
   status: ResultStatus;
   error_message: string | null;
   task_changed: boolean;
+  finish_reason: string | null;
+  score_note: string | null;
+  failure_type: FailureType | null;
   unit_tests: UnitTestCase[] | null;
 }
+
+const FAILURE_LABEL: Record<FailureType, string> = {
+  missing_line: "no answer line",
+  extra_text: "extra text after the value",
+  wrong_value: "wrong value",
+};
 
 export const STATUS_STYLE: Record<ResultStatus, string> = {
   ok: "bg-emerald-900/50 text-emerald-400",
@@ -42,6 +51,9 @@ export default function ResultCard({ r, showPrompt = true }: { r: ResultLike; sh
         <pre className={TEXT_BLOCK}>{r.reference_answer}</pre>
       </Block>
       <Block label="Model answer">
+        {r.finish_reason === "length" && (
+          <p className="mb-1 text-xs text-amber-400">Cut off: the answer reached the output limit.</p>
+        )}
         {r.model_answer === null ? (
           <p className="text-xs text-gray-500">No answer (the model call failed).</p>
         ) : (
@@ -75,9 +87,15 @@ export default function ResultCard({ r, showPrompt = true }: { r: ResultLike; sh
         </Block>
       )}
 
-      {/* The unit test list already says what a scoring note of such a result says. */}
-      {r.error_message && !r.unit_tests && (
-        // On a valid ('ok') result the message is a note, e.g. which unit tests failed.
+      {/* The unit test list already says what the note of such a result says. */}
+      {r.score_note && !r.unit_tests && (
+        <Block label={`Scoring note${r.failure_type ? ` (${FAILURE_LABEL[r.failure_type]})` : ""}`}>
+          <pre className={TEXT_BLOCK}>{r.score_note}</pre>
+        </Block>
+      )}
+
+      {/* Results made before score_note existed hold their note here, with status "ok". */}
+      {r.error_message && (
         <Block label={r.status === "ok" ? "Scoring note" : "Error"}>
           <pre className={`${TEXT_BLOCK} ${r.status === "ok" ? "" : "text-red-300"}`}>{r.error_message}</pre>
         </Block>
@@ -87,8 +105,6 @@ export default function ResultCard({ r, showPrompt = true }: { r: ResultLike; sh
         <Block label={`Judge${r.judge_model ? ` (${r.judge_model})` : ""}`}>
           <div className="space-y-2">
             <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-gray-400">
-              {r.judge_correctness !== null && <span>Correctness: {fmt(r.judge_correctness, 0)}</span>}
-              {r.judge_completeness !== null && <span>Completeness: {fmt(r.judge_completeness, 0)}</span>}
               <span>Clarity (1–5): {fmt(r.judge_clarity, 0)}</span>
             </div>
             {r.judge_checks && (

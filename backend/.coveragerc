@@ -1,6 +1,9 @@
 [run]
 source = .
-omit = tests/*
+# harness.py runs in a child process only, which coverage does not follow.
+omit =
+    tests/*
+    scoring/harness.py
 
 [report]
 show_missing = true

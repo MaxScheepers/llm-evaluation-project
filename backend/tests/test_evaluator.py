@@ -46,7 +46,7 @@ def rows(monkeypatch):
     return stored
 
 
-TASK = {"id": "t1", "prompt": "p", "reference_answer": "r", "scoring_method": "exact_match"}
+TASK = {"id": "t1", "prompt": "p", "reference_answer": "r", "scoring_method": "label_match"}
 
 
 def test_provider_limit_is_respected(monkeypatch, tracker, rows):
@@ -247,7 +247,7 @@ def _plan_tasks():
     tasks = []
     for cat in ("a", "b"):
         for i in range(3):
-            method = "llm_judge" if i < 2 else "exact_match"
+            method = "llm_judge" if i < 2 else "label_match"
             tasks.append({"id": f"{cat}{i}", "category": cat, "scoring_method": method})
     return tasks
 
@@ -260,7 +260,7 @@ def _coverage(monkeypatch, coverage, finished_runs=0):
 
 def test_plan_run_counts_evaluations_and_judge_calls(monkeypatch, tracker):
     monkeypatch.setattr(evaluator, "load_tasks", lambda dataset: _plan_tasks())
-    _coverage(monkeypatch, {"a2": 1, "b2": 1})  # the exact_match tasks were already used
+    _coverage(monkeypatch, {"a2": 1, "b2": 1})  # the label_match tasks were already used
     models = [FakeModel("g", "groq", tracker), FakeModel("o", "ollama", tracker)]
     plan = evaluator.plan_run(models, repetitions=3, tasks_per_category=2, dataset="d")
     # 2 categories x 2 tasks (both llm_judge) = 4 tasks
@@ -281,8 +281,8 @@ def test_plan_run_without_limit_uses_all_tasks(monkeypatch, tracker):
 
 def test_plan_run_lists_selected_tasks_sorted_by_category_and_id(monkeypatch, tracker):
     unsorted = [
-        {"id": "z", "category": "b", "scoring_method": "exact_match"},
-        {"id": "y", "category": "a", "scoring_method": "exact_match"},
+        {"id": "z", "category": "b", "scoring_method": "label_match"},
+        {"id": "y", "category": "a", "scoring_method": "label_match"},
         {"id": "x", "category": "b", "scoring_method": "llm_judge"},
     ]
     monkeypatch.setattr(evaluator, "load_tasks", lambda dataset: unsorted)
@@ -293,9 +293,9 @@ def test_plan_run_lists_selected_tasks_sorted_by_category_and_id(monkeypatch, tr
 
 
 def test_tasks_removed_from_the_file_are_not_run_or_counted():
-    file_tasks = [{"id": "a1", "category": "a", "scoring_method": "exact_match"}]
+    file_tasks = [{"id": "a1", "category": "a", "scoring_method": "label_match"}]
     db_tasks = [
-        {"id": "a1", "category": "a", "scoring_method": "exact_match"},
+        {"id": "a1", "category": "a", "scoring_method": "label_match"},
         {"id": "old", "category": "a", "scoring_method": "llm_judge"},  # deleted from the dataset file
     ]
     selected = evaluator._select_run_tasks(file_tasks, db_tasks, None)
@@ -371,7 +371,7 @@ def _write_dataset(directory, name, tasks):
 
 
 def _task(task_id, category="c"):
-    return {"id": task_id, "category": category, "prompt": "p", "reference_answer": "r", "scoring_method": "exact_match"}
+    return {"id": task_id, "category": category, "prompt": "p", "reference_answer": "r", "scoring_method": "label_match"}
 
 
 @pytest.fixture

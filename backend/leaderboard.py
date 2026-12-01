@@ -3,13 +3,13 @@ Aggregation of the stored results: the leaderboard of a dataset, the model detai
 allrounder over all datasets. Reads only; database.py owns the schema and all writes.
 """
 
+from statistics import median
 from typing import Any, Literal
 
 import numpy as np
 
 import database as db
 import stats
-from scoring import SCORING_VERSION
 
 # Consistency (std across repetitions) is only meaningful with enough repetitions.
 MIN_REPS_FOR_CONSISTENCY = 3
@@ -22,10 +22,11 @@ MIN_VALID_SHARE = 0.9
 Scope = Literal["all", "last"] | int
 
 
-def _scope_filter(scope: Scope, dataset: str | None = None) -> tuple[str, dict[str, Any]]:
+def _run_filter(scope: Scope, dataset: str | None = None) -> tuple[str, dict[str, Any]]:
     """
-    SQL fragment (results alias r) and named parameters that restrict results to a dataset
-    and a scope. The fragment is never built from user text; values go in as parameters.
+    SQL fragment (results alias r) and named parameters that restrict results to the runs
+    of a dataset and a scope. The fragment is never built from user text; values go in as
+    parameters.
 
     Scope "all" is every completed run. Scope "last" is exactly one run: the latest
     completed one of the dataset, or, without a dataset, the latest of all. Both count
@@ -34,7 +35,7 @@ def _scope_filter(scope: Scope, dataset: str | None = None) -> tuple[str, dict[s
     version, so an old or failed run can still be inspected.
     """
     sql = ""
-    params: dict[str, Any] = {"scoring_version": SCORING_VERSION}
+    params = db.comparable_params()
     if dataset is not None:
         sql += " AND r.run_id IN (SELECT id FROM runs WHERE dataset = :dataset)"
         params["dataset"] = dataset
@@ -53,6 +54,38 @@ def _scope_filter(scope: Scope, dataset: str | None = None) -> tuple[str, dict[s
     else:
         raise ValueError(f"Unknown scope: {scope!r}")
     return sql, params
+
+
+def _scope_filter(scope: Scope, dataset: str | None = None) -> tuple[str, dict[str, Any]]:
+    """
+    The one filter behind every board and model page: the runs of the scope (_run_filter)
+    and, for "all" and "last", only results made for the current version of their task and,
+    for judged tasks, by the current judge. A single run shows everything it holds.
+    """
+    sql, params = _run_filter(scope, dataset)
+    if scope in ("all", "last"):
+        sql += f" AND {db.COMPARABLE_RESULT}"
+    return sql, params
+
+
+def get_excluded_results(scope: Scope = "all", dataset: str | None = None) -> dict[str, int]:
+    """
+    How many results of the runs in scope are left out of the statistics, by reason:
+    task_changed (task edited or removed) and, among the rest, judge_changed (another
+    judge model or prompt). Zero for a single run, which leaves nothing out.
+    """
+    if scope not in ("all", "last"):
+        return {"task_changed": 0, "judge_changed": 0}
+    sql, params = _run_filter(scope, dataset)
+    with db.get_connection() as conn:
+        row = conn.execute(
+            f"""SELECT COALESCE(SUM(NOT {db.TASK_IS_CURRENT}), 0) AS task_changed,
+                       COALESCE(SUM({db.TASK_IS_CURRENT} AND NOT {db.JUDGE_IS_CURRENT}), 0) AS judge_changed
+                FROM results r
+                WHERE 1 = 1 {sql}""",
+            params,
+        ).fetchone()
+    return dict(row)
 
 
 def _overall_score(row: dict[str, Any]) -> float | None:
@@ -75,7 +108,8 @@ def get_leaderboard(scope: Scope = "all", dataset: str | None = None) -> list[di
 
     scope="all":  all runs together. scope="last": the latest completed run.
     scope=<int>:  exactly that run.
-    Correctness and latency use every ok row. Consistency is the std across
+    Correctness is the mean over tasks. latency_ms is the median over tasks. In both, a
+    task's runs and repetitions are averaged first. Consistency is the std across
     repetitions within one run, and only for runs with >= MIN_REPS_FOR_CONSISTENCY
     repetitions and tasks with >= 2 valid repetitions; otherwise it is None.
     The overall score is the correctness (see _overall_score).
@@ -95,7 +129,7 @@ def get_last_run_leaderboard() -> list[dict[str, Any]]:
     with db.get_connection() as conn:
         row = conn.execute(
             f"SELECT dataset FROM runs WHERE {db.COMPARABLE_RUN} ORDER BY id DESC LIMIT 1",
-            {"scoring_version": SCORING_VERSION},
+            db.comparable_params(),
         ).fetchone()
     return get_leaderboard("last", row["dataset"]) if row else []
 
@@ -105,7 +139,7 @@ def _leaderboard(scope: Scope, dataset: str | None) -> list[dict[str, Any]]:
     scope_sql, params = _scope_filter(scope, dataset)
     query = f"""
         WITH base AS (
-            SELECT r.model_id, r.task_id, r.run_id, r.correctness_score, r.latency_ms,
+            SELECT r.model_id, r.task_id, r.run_id, r.correctness_score,
                    runs.repetitions AS run_reps
             FROM results r
             JOIN runs ON runs.id = r.run_id
@@ -113,15 +147,13 @@ def _leaderboard(scope: Scope, dataset: str | None) -> list[dict[str, Any]]:
         ),
         per_task AS (
             SELECT model_id, task_id,
-                   AVG(correctness_score) AS avg_correctness,
-                   AVG(latency_ms)        AS avg_latency
+                   AVG(correctness_score) AS avg_correctness
             FROM base
             GROUP BY model_id, task_id
         ),
         per_model AS (
             SELECT model_id,
-                   AVG(avg_correctness) AS correctness,
-                   AVG(avg_latency)     AS latency_ms
+                   AVG(avg_correctness) AS correctness
             FROM per_task
             GROUP BY model_id
         ),
@@ -154,7 +186,7 @@ def _leaderboard(scope: Scope, dataset: str | None) -> list[dict[str, Any]]:
         -- Driven by counts, not per_model: a model without a single valid result is
         -- still listed (unranked, no scores) instead of silently disappearing.
         SELECT m.id AS model_id, m.name, m.type,
-               pm.correctness, pm.latency_ms,
+               pm.correctness,
                c.consistency_std,
                COALESCE(c.n_consistency_tasks, 0) AS n_consistency_tasks,
                cnt.n_valid, cnt.n_judge_error, cnt.n_total
@@ -166,23 +198,26 @@ def _leaderboard(scope: Scope, dataset: str | None) -> list[dict[str, Any]]:
     with db.get_connection() as conn:
         rows = [dict(r) for r in conn.execute(query, {**params, "min_reps": MIN_REPS_FOR_CONSISTENCY})]
 
+    scores = _task_scores(scope, dataset)
+    latencies = _median_latencies(scores)
     for r in rows:
+        r["latency_ms"] = latencies.get(r["model_id"])
         r["overall_score"] = _overall_score(r)
         r["ranked"] = _has_enough_valid(r)
-    _add_uncertainty(rows, scope, dataset)
+    _add_uncertainty(rows, scores, dataset)
     return _sort_ranked(rows)
 
 
 def _task_scores(scope: Scope, dataset: str | None) -> list[dict[str, Any]]:
     """
-    Per (model, task) of a board: the score averaged over runs and repetitions (the same
-    unit as per_task in get_leaderboard) and the task's category. Tasks missing from the
-    tasks table get an empty category, so they still count, as in the leaderboard.
+    Per (model, task) of a board: score and latency averaged over runs and repetitions
+    (the same unit as per_task in get_leaderboard) and the task's category. Tasks missing
+    from the tasks table get an empty category, so they still count, as in the leaderboard.
     """
     scope_sql, params = _scope_filter(scope, dataset)
     query = f"""
         SELECT r.model_id, r.task_id, COALESCE(t.category, '') AS category,
-               AVG(r.correctness_score) AS score
+               AVG(r.correctness_score) AS score, AVG(r.latency_ms) AS latency_ms
         FROM results r
         LEFT JOIN tasks t ON t.id = r.task_id
         WHERE r.status = 'ok' AND r.correctness_score IS NOT NULL {scope_sql}
@@ -192,13 +227,24 @@ def _task_scores(scope: Scope, dataset: str | None) -> list[dict[str, Any]]:
         return [dict(r) for r in conn.execute(query, params)]
 
 
-def _add_uncertainty(rows: list[dict[str, Any]], scope: Scope, dataset: str | None) -> None:
+def _median_latencies(scores: list[dict[str, Any]]) -> dict[str, float]:
+    """
+    Per model the median over its tasks, so that a few very slow calls (model loading, a
+    stalled request) do not decide the value. SQLite has no median.
+    """
+    per_model: dict[str, list[float]] = {}
+    for s in scores:
+        if s["latency_ms"] is not None:
+            per_model.setdefault(s["model_id"], []).append(s["latency_ms"])
+    return {model_id: median(values) for model_id, values in per_model.items()}
+
+
+def _add_uncertainty(rows: list[dict[str, Any]], scores: list[dict[str, Any]], dataset: str | None) -> None:
     """
     Add n_tasks, ci_low, ci_high and rank to every row (see stats.py), plus
     the private key _samples (bootstrap means, or None) that get_allrounder needs.
     Only ranked models take part in the ranking; the others keep rank None.
     """
-    scores = _task_scores(scope, dataset)
     category = {s["task_id"]: s["category"] for s in scores}
     # Sorted, so the index sets do not depend on the order SQLite returns rows in.
     task_ids = sorted(category, key=lambda t: (category[t], t))
@@ -268,8 +314,8 @@ def get_model_detail(model_id: str, scope: Scope = "all", dataset: str | None = 
             f"""SELECT r.task_id, t.category, t.prompt, t.reference_answer,
                        r.run_id, r.run_index, r.model_answer,
                        r.correctness_score, r.latency_ms,
-                       r.status, r.error_message,
-                       r.judge_correctness, r.judge_completeness, r.judge_clarity,
+                       r.status, r.error_message, r.score_details, r.finish_reason,
+                       r.judge_clarity,
                        r.judge_reasoning, r.judge_model, r.judge_raw,
                        r.task_hash, t.scoring_method, t.tests, t.rubric
                 FROM results r JOIN tasks t ON t.id = r.task_id
@@ -281,7 +327,7 @@ def get_model_detail(model_id: str, scope: Scope = "all", dataset: str | None = 
     return {
         "model_id": model_id,
         "category_scores": [dict(r) for r in cat_rows],
-        "task_results": [db.with_task_changed(r) for r in task_rows],
+        "task_results": [db.result_dict(r) for r in task_rows],
     }
 
 
@@ -301,7 +347,8 @@ def _datasets_with_results() -> list[str]:
 def get_allrounder() -> list[dict[str, Any]]:
     """
     How good a model is across datasets: the leaderboard of every dataset is computed
-    on its own, then each model's values are averaged with equal weight per dataset.
+    on its own, then each model's values are averaged with equal weight per dataset
+    (latency_ms is thus the mean of the per-dataset medians).
     A dataset with many tasks does not outweigh one with few.
 
     It covers all comparable runs. A single run, the last one included, belongs to one

@@ -10,6 +10,7 @@ Endpoints:
   POST /run/cancel          — cancel the currently running evaluation
   DELETE /results           — delete all results and runs
   GET  /results             — leaderboard of one dataset, or the allrounder over all datasets
+  GET  /excluded-results    — how many results the leaderboard leaves out, and why
   GET  /results/{model_id}  — detailed results for one model
   GET  /runs                — list all evaluation runs with status
   GET  /runs/{run_id}       — one run with every single result
@@ -213,6 +214,14 @@ def get_leaderboard(
     if run is not None:
         raise HTTPException(status_code=422, detail="A single run needs a dataset (it belongs to one).")
     return leaderboard.get_last_run_leaderboard() if scope == "last" else leaderboard.get_allrounder()
+
+
+@app.get("/excluded-results", response_model=schemas.ExcludedResults)
+def get_excluded_results(dataset: str | None = None, scope: Literal["all", "last"] = "all") -> dict[str, int]:
+    """What the leaderboard of the same dataset and scope leaves out."""
+    if dataset is not None:
+        _require_dataset(dataset)
+    return leaderboard.get_excluded_results(scope, dataset)
 
 
 @app.get("/results/{model_id:path}", response_model=schemas.ModelDetail)

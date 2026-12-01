@@ -1,7 +1,7 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { api, errorText, ModelRow, Run } from "@/lib/api";
+import { api, errorText, ExcludedResults, ModelRow, Run } from "@/lib/api";
 import { useView } from "@/lib/useView";
 import ViewControls from "@/components/ViewControls";
 import LeaderboardChart from "@/components/LeaderboardChart";
@@ -28,17 +28,33 @@ function describeView(view: ReturnType<typeof useView>[0], runs: Run[]): string 
   return "All runs of this dataset combined";
 }
 
+/** Says what "Last Run" / "All Runs" left out, or null if nothing. */
+function describeExcluded(excluded: ExcludedResults | null): string | null {
+  if (!excluded) return null;
+  const { task_changed, judge_changed } = excluded;
+  const total = task_changed + judge_changed;
+  if (total === 0) return null;
+  const reasons = [
+    task_changed > 0 && `${task_changed} for tasks that were edited or removed since`,
+    judge_changed > 0 && `${judge_changed} scored with another judge model or prompt`,
+  ].filter(Boolean);
+  return `Not counted: ${total} result${total === 1 ? "" : "s"} (${reasons.join(", ")}). Single Run still shows them.`;
+}
+
 /**
  * Text for an empty table. "Last Run" and "All Runs" only count runs scored with the current
  * formulas, so after a scoring change older runs vanish from them; say so instead of
  * suggesting there is no data at all.
  */
-function emptyMessage(view: ReturnType<typeof useView>[0], runs: Run[]): string {
+function emptyMessage(view: ReturnType<typeof useView>[0], runs: Run[], excludedCount: number): string {
   if (view.run !== null) {
     const found = runs.some((r) => r.id === view.run && r.dataset === view.dataset);
     return found ? "This run has no results." : "There is no such run. Pick another one above.";
   }
   const inView = view.dataset === null ? runs : runs.filter((r) => r.dataset === view.dataset);
+  if (excludedCount > 0) {
+    return "No result in this view can be counted. See the note above the table.";
+  }
   if (inView.some((r) => r.comparable)) {
     return "The comparable runs in this view have no valid results.";
   }
@@ -58,6 +74,7 @@ function Leaderboard() {
   const [view] = useView();
   const [data, setData] = useState<ModelRow[]>([]);
   const [runs, setRuns] = useState<Run[]>([]);
+  const [excluded, setExcluded] = useState<ExcludedResults | null>(null);
   const [isRunning, setIsRunning] = useState(false);
   const [loading, setLoading] = useState(true);
   // loadError replaces the table: an empty table would claim there are no results.
@@ -70,15 +87,22 @@ function Leaderboard() {
   const fetchLeaderboard = useCallback(async () => {
     const request = ++latestRequest.current;
     try {
-      const [rows, runList] = await Promise.all([api.leaderboard(view), api.runs()]);
+      const [rows, runList, left] = await Promise.all([
+        api.leaderboard(view),
+        api.runs(),
+        // A single run leaves nothing out.
+        view.run === null ? api.excludedResults(view) : null,
+      ]);
       if (request !== latestRequest.current) return;
       setData(rows);
+      setExcluded(left);
       setRuns(runList);
       setLoadError(null);
     } catch (e) {
       // backend not reachable, or the view names something that does not exist
       if (request !== latestRequest.current) return;
       setData([]);
+      setExcluded(null);
       setLoadError(errorText(e));
     } finally {
       if (request === latestRequest.current) setLoading(false);
@@ -102,6 +126,7 @@ function Leaderboard() {
     }
     setData([]);
     setRuns([]);
+    setExcluded(null);
     setRefreshKey((k) => k + 1);
   };
 
@@ -126,7 +151,11 @@ function Leaderboard() {
               }}
             />
           </div>
-          {!loadError && <p className="text-xs text-gray-500">{describeView(view, runs)}</p>}
+          {/* Not while loading: without the run list the line would claim there is no run. */}
+          {!loading && !loadError && <p className="text-xs text-gray-500">{describeView(view, runs)}</p>}
+          {!loading && !loadError && describeExcluded(excluded) && (
+            <p className="text-xs text-amber-400">{describeExcluded(excluded)}</p>
+          )}
         </div>
       </div>
 
@@ -148,7 +177,7 @@ function Leaderboard() {
             view={view}
             isRunning={isRunning}
             onReset={handleReset}
-            emptyMessage={emptyMessage(view, runs)}
+            emptyMessage={emptyMessage(view, runs, excluded ? excluded.task_changed + excluded.judge_changed : 0)}
           />
         </>
       )}

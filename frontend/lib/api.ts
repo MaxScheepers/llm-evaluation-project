@@ -65,7 +65,19 @@ export interface ModelRow {
   n_datasets_total?: number;
 }
 
+/** Results that "Last Run" / "All Runs" leave out, by reason. */
+export interface ExcludedResults {
+  /** The task was edited or removed after the result was made. */
+  task_changed: number;
+  /** Scored by another judge model or judge prompt. */
+  judge_changed: number;
+}
+
 export type ResultStatus = "ok" | "error" | "judge_error";
+
+/** Why a final_answer result scored 0. "extra_text": the answer line starts with an accepted
+ *  value but says more; it may still be wrong. */
+export type FailureType = "missing_line" | "extra_text" | "wrong_value";
 
 export interface UnitTestCase {
   test: string;
@@ -81,11 +93,8 @@ export interface JudgeCheck {
   evidence: string;
 }
 
-/** Judge data of one result (llm_judge tasks only; null otherwise). judge_correctness and
- *  judge_completeness are set in runs from before scoring version 5 only. */
+/** Judge data of one result (llm_judge tasks only; null otherwise). */
 export interface JudgeFields {
-  judge_correctness: number | null;
-  judge_completeness: number | null;
   judge_clarity: number | null;
   judge_reasoning: string | null;
   judge_model: string | null;
@@ -111,7 +120,12 @@ export interface ModelDetail {
     error_message: string | null;
     /** true when the task was edited after this result was made. */
     task_changed: boolean;
-    /** unit_tests results only; null otherwise and for changed tasks. */
+    /** Why the model stopped; "length" = cut off at the output limit. null if unknown. */
+    finish_reason: string | null;
+    /** Why points are missing (final_answer, unit_tests); null otherwise. */
+    score_note: string | null;
+    failure_type: FailureType | null;
+    /** unit_tests results only; null otherwise. */
     unit_tests: UnitTestCase[] | null;
   })[];
 }
@@ -155,7 +169,12 @@ export interface RunResult extends JudgeFields {
   error_message: string | null;
   task_hash: string | null;
   task_changed: boolean;
-  /** unit_tests results only; null otherwise and for changed tasks. */
+  /** Why the model stopped; "length" = cut off at the output limit. null if unknown. */
+  finish_reason: string | null;
+  /** Why points are missing (final_answer, unit_tests); null otherwise. */
+  score_note: string | null;
+  failure_type: FailureType | null;
+  /** unit_tests results only; null otherwise. */
   unit_tests: UnitTestCase[] | null;
   scored_at: string;
 }
@@ -177,7 +196,7 @@ export interface Task {
   category: string;
   prompt: string;
   reference_answer: string;
-  scoring_method: "final_answer" | "exact_match" | "label_match" | "llm_judge" | "unit_tests";
+  scoring_method: "final_answer" | "label_match" | "llm_judge" | "unit_tests";
   /** unit_tests only: the assert statements the model's code must pass. */
   tests?: string[];
   /** llm_judge only: the judge's checklist. */
@@ -244,6 +263,8 @@ async function getJson<T>(path: string): Promise<T> {
 
 export const api = {
   leaderboard: (view: View): Promise<ModelRow[]> => getJson(`/results?${viewQuery(view)}`),
+
+  excludedResults: (view: View): Promise<ExcludedResults> => getJson(`/excluded-results?${viewQuery(view)}`),
 
   modelDetail: (id: string, view: View): Promise<ModelDetail> =>
     getJson(`/results/${encodeURIComponent(id)}?${viewQuery(view)}`),

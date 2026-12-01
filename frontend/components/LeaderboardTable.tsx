@@ -25,6 +25,10 @@ const RANK_NOTE =
   "A model's rank is 1 + the number of models that are clearly better on the shared tasks. " +
   "Equal ranks (e.g. 2=) cannot be told apart.";
 
+const LATENCY_NOTE =
+  "Median over the tasks (allrounder: mean of the dataset medians). Local and cloud values " +
+  "are not comparable; local ones can include model loading. Not part of the score.";
+
 const NO_ALLROUNDER_RANGE =
   "No range and no rank: fewer than 10 tasks or missing in some dataset.";
 
@@ -70,7 +74,7 @@ export default function LeaderboardTable({
               <th className="px-4 py-3 text-left" title={RANK_NOTE}>#</th>
               <th className="px-4 py-3 text-left">Model</th>
               <th className="px-4 py-3 text-left">Type</th>
-              <th className="px-4 py-3 text-right">Latency (ms)</th>
+              <th className="px-4 py-3 text-right" title={LATENCY_NOTE}>Median latency (ms)</th>
               <th className="px-4 py-3 text-right" title="Std of the score across repetitions (needs 3+). A determinism check, not part of the overall score.">Consistency σ</th>
               <th className="px-4 py-3 text-right" title="Valid results / all results. Only valid results enter the statistics.">Valid</th>
               {allrounder && <th className="px-4 py-3 text-right" title="Datasets the average covers">Datasets</th>}

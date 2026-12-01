@@ -27,7 +27,7 @@ import sys
 import time
 from pathlib import Path
 
-from scoring import JUDGE_PROMPT_HASH, JudgeError, judge, judge_checks
+from scoring.llm_judge import JUDGE_PROMPT_HASH, JudgeError, judge, judge_checks
 
 FOLDER = Path(__file__).resolve().parent.parent / "data" / "judge_validation"
 # The old judge had no per-item verdicts. Its prompt capped correctness at 2 for a broken

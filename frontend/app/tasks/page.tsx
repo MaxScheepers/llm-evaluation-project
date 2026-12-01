@@ -9,7 +9,6 @@ import { Block, LoadError, SELECT, TEXT_BLOCK } from "@/components/ui";
 
 const METHOD_LABEL: Record<Task["scoring_method"], string> = {
   final_answer: "final answer",
-  exact_match: "exact match",
   label_match: "label match",
   llm_judge: "LLM judge",
   unit_tests: "unit tests",

@@ -4,11 +4,15 @@ Uses a temporary SQLite file, never the real eval.db.
 """
 
 
+import sqlite3
+
 import numpy as np
 import pytest
 
 import database as db
 import leaderboard
+from config import JUDGE_MODEL
+from scoring import JUDGE_PROMPT_HASH
 
 
 @pytest.fixture
@@ -17,7 +21,7 @@ def tmp_db(tmp_path, monkeypatch):
     db.init_db()
     db.upsert_model("m1", "m1", "groq", "cloud")
     db.upsert_tasks([{"id": "t1", "category": "factual", "prompt": "p",
-                      "reference_answer": "r", "scoring_method": "llm_judge"}])
+                      "reference_answer": "r", "scoring_method": "final_answer"}])
     # Completed, so that scope "all" (completed runs only) includes it.
     run_id = db.create_run()
     db.finish_run(run_id, "completed")
@@ -185,7 +189,7 @@ def test_consistency_is_reported_per_model_and_never_scored(tmp_db):
 # ---------------------------------------------------------------------------
 
 TASK_ROW = {"id": "t1", "category": "factual", "prompt": "p",
-            "reference_answer": "r", "scoring_method": "llm_judge"}
+            "reference_answer": "r", "scoring_method": "final_answer"}
 
 
 def test_create_run_stores_task_limit_and_judge_model(tmp_db):
@@ -204,11 +208,11 @@ def test_run_without_limit_or_judge_stores_null(tmp_db):
 
 def test_judge_details_round_trip_into_model_detail(tmp_db):
     db.insert_result(tmp_db, "m1", "t1", 0, "ans", 4.0, 10.0,
-                     judge_correctness=4.0, judge_completeness=5.0, judge_clarity=3.0,
+                     judge_clarity=3.0,
                      judge_reasoning="why", judge_model="jm", judge_raw="{}",
                      task_hash=db.task_hash(TASK_ROW))
     row = leaderboard.get_model_detail("m1")["task_results"][0]
-    assert (row["judge_correctness"], row["judge_completeness"], row["judge_clarity"]) == (4.0, 5.0, 3.0)
+    assert row["judge_clarity"] == 3.0
     assert row["judge_reasoning"] == "why" and row["judge_model"] == "jm" and row["judge_raw"] == "{}"
 
 
@@ -224,7 +228,7 @@ def test_task_hash_depends_on_prompt_reference_and_method():
     assert db.task_hash(dict(TASK_ROW)) == base
     assert db.task_hash({**TASK_ROW, "prompt": "other"}) != base
     assert db.task_hash({**TASK_ROW, "reference_answer": "8|eight"}) != base
-    assert db.task_hash({**TASK_ROW, "scoring_method": "exact_match"}) != base
+    assert db.task_hash({**TASK_ROW, "scoring_method": "label_match"}) != base
     assert db.task_hash({**TASK_ROW, "category": "other"}) == base  # category does not define the task
 
 
@@ -232,7 +236,7 @@ def test_task_changed_flag(tmp_db):
     db.insert_result(tmp_db, "m1", "t1", 0, "ans", 4.0, 10.0, task_hash=db.task_hash(TASK_ROW))
     assert leaderboard.get_model_detail("m1")["task_results"][0]["task_changed"] is False
     db.upsert_tasks([{**TASK_ROW, "reference_answer": "changed"}])
-    assert leaderboard.get_model_detail("m1")["task_results"][0]["task_changed"] is True
+    assert leaderboard.get_model_detail("m1", tmp_db)["task_results"][0]["task_changed"] is True
 
 
 def test_old_result_without_hash_is_not_flagged(tmp_db):
@@ -355,7 +359,7 @@ def test_model_detail_can_be_limited_to_a_dataset(tmp_db):
 
 def test_run_results_list_every_result_with_model_task_and_judge_data(tmp_db):
     db.insert_result(tmp_db, "m1", "t1", 0, "the answer", 4.0, 10.0,
-                     judge_correctness=4.0, judge_completeness=4.0, judge_clarity=4.0,
+                     judge_clarity=4.0,
                      judge_reasoning="because", judge_model="jm", judge_raw="{}")
     db.insert_result(tmp_db, "m1", "t1", 1, None, None, None, status="error", error_message="boom")
     results = db.get_run_results(tmp_db)
@@ -660,26 +664,110 @@ def test_runs_say_whether_they_are_comparable(tmp_db):
     assert db.get_run(tmp_db)["comparable"] is True
 
 
-def test_unit_test_results_are_reported_per_test(tmp_db):
+def test_score_details_are_returned_unpacked(tmp_db):
     task = {"id": "c1", "category": "code", "prompt": "p", "reference_answer": "r",
             "scoring_method": "unit_tests", "tests": ["assert a", "assert b"]}
     db.upsert_tasks([task])
     db.upsert_model("m1", "m1", "ollama", "local")
     run_id = db.create_run(dataset="basic")
+    cases = [{"test": "assert a", "passed": True, "error": None},
+             {"test": "assert b", "passed": False, "error": "AssertionError"}]
     db.insert_result(run_id, "m1", "c1", 0, "a", 2.5, 1.0, task_hash=db.task_hash(task),
-                     error_message="1/2 tests passed; failed: assert b (AssertionError)")
+                     score_details={"note": "1/2 tests passed", "failure_type": None, "unit_tests": cases})
     db.insert_result(run_id, "m1", "t1", 0, "a", 4.0, 1.0)
     db.finish_run(run_id, "completed")
 
     by_task = {r["task_id"]: r for r in db.get_run_results(run_id)}
-    assert by_task["t1"]["unit_tests"] is None  # not a code task
-    assert by_task["c1"]["unit_tests"] == [
-        {"test": "assert a", "passed": True, "error": None},
-        {"test": "assert b", "passed": False, "error": "AssertionError"},
-    ]
-    assert "tests" not in by_task["c1"]
+    assert (by_task["t1"]["score_note"], by_task["t1"]["failure_type"], by_task["t1"]["unit_tests"]) == (None,) * 3
+    assert by_task["c1"]["score_note"] == "1/2 tests passed" and by_task["c1"]["unit_tests"] == cases
+    assert "tests" not in by_task["c1"] and "score_details" not in by_task["c1"]
 
-    # After an edit the current tests are not the ones that ran.
+    # The stored cases name the tests that ran, so they stay valid after an edit.
     db.upsert_tasks([{**task, "tests": ["assert a", "assert c"]}])
-    changed = next(r for r in leaderboard.get_model_detail("m1")["task_results"] if r["task_id"] == "c1")
-    assert changed["task_changed"] is True and changed["unit_tests"] is None
+    detail = leaderboard.get_model_detail("m1", run_id)  # "all" no longer counts it
+    changed = next(r for r in detail["task_results"] if r["task_id"] == "c1")
+    assert changed["task_changed"] is True and changed["unit_tests"] == cases
+
+
+def test_init_db_adds_missing_columns_to_an_old_database(tmp_db):
+    with db.get_connection() as conn:
+        conn.execute("ALTER TABLE results DROP COLUMN score_details")
+    db.init_db()
+    db.insert_result(tmp_db, "m1", "t1", 0, "a", 0.0, 1.0, score_details={"note": "n"})
+    assert db.get_run_results(tmp_db)[0]["score_note"] == "n"
+
+
+def test_connection_rolls_back_and_closes_when_the_block_raises(tmp_db):
+    with pytest.raises(RuntimeError):
+        with db.get_connection() as conn:
+            conn.execute("DELETE FROM models")
+            raise RuntimeError("boom")
+    assert db.get_all_models()
+    with pytest.raises(sqlite3.ProgrammingError):
+        conn.execute("SELECT 1")
+
+
+# ---------------------------------------------------------------------------
+# Which results "all" and "last" count
+# ---------------------------------------------------------------------------
+
+JUDGED = {"id": "j1", "category": "summary", "prompt": "p", "reference_answer": "r",
+          "scoring_method": "llm_judge", "must": ["x"]}
+
+
+def _result(run_id, task, score):
+    db.insert_result(run_id, "m1", task["id"], 0, "a", score, 1.0, task_hash=db.task_hash(task))
+
+
+def _judged_run(model=None, prompt_hash=None):
+    run_id = db.create_run(judge_model=model or JUDGE_MODEL, judge_prompt_hash=prompt_hash or JUDGE_PROMPT_HASH)
+    db.finish_run(run_id, "completed")
+    return run_id
+
+
+def test_results_of_an_edited_task_count_only_in_the_single_run(tmp_db):
+    _result(tmp_db, TASK_ROW, 4.0)
+    db.upsert_tasks([{**TASK_ROW, "prompt": "edited"}])
+    assert leaderboard.get_leaderboard("all") == []
+    assert leaderboard.get_leaderboard("last") == []
+    assert leaderboard.get_leaderboard(tmp_db)[0]["correctness"] == 4.0
+    assert db.get_task_stats() == {}
+    assert db.get_task_coverage("basic") == {}  # the edited task is untested again
+    assert leaderboard.get_excluded_results("all") == {"task_changed": 1, "judge_changed": 0}
+    assert leaderboard.get_excluded_results(tmp_db) == {"task_changed": 0, "judge_changed": 0}
+
+
+def test_results_of_a_removed_task_are_not_counted(tmp_db):
+    _result(tmp_db, TASK_ROW, 4.0)
+    db.upsert_tasks([JUDGED], retire_others=True)
+    assert leaderboard.get_leaderboard("all") == []
+    assert leaderboard.get_allrounder() == []
+    assert leaderboard.get_excluded_results("all") == {"task_changed": 1, "judge_changed": 0}
+    # A task that comes back unchanged counts again.
+    db.upsert_tasks([TASK_ROW, JUDGED], retire_others=True)
+    assert leaderboard.get_leaderboard("all")[0]["correctness"] == 4.0
+
+
+@pytest.mark.parametrize("model, prompt_hash", [("other-judge", None), (None, "other-prompt")])
+def test_judged_results_need_the_current_judge(tmp_db, model, prompt_hash):
+    db.upsert_tasks([JUDGED])
+    current, other = _judged_run(), _judged_run(model, prompt_hash)
+    _result(current, JUDGED, 5.0)
+    _result(other, JUDGED, 1.0)
+    _result(other, TASK_ROW, 3.0)  # no judge involved: the judge does not matter
+    [row] = leaderboard.get_leaderboard("all")
+    assert (row["n_total"], row["correctness"]) == (2, 4.0)
+    assert db.get_task_stats()["j1"] == {"n_valid": 1, "avg_score": 5.0}
+    assert db.get_task_coverage("basic") == {"j1": 1, "t1": 1}
+    assert leaderboard.get_excluded_results("all") == {"task_changed": 0, "judge_changed": 1}
+
+
+def test_latency_is_the_median_over_tasks_of_the_mean_per_task(tmp_db):
+    ids = _tasks("basic", 3)
+    run_id = _scored_run("basic", {}, ids)
+    # Task means: 200, 400 and 9000. The outlier does not move the median.
+    for task_id, latencies in zip(ids, ([100.0, 300.0], [400.0], [9000.0])):
+        for repetition, latency in enumerate(latencies):
+            db.insert_result(run_id, "m1", task_id, repetition, "a", 5.0, latency)
+    assert leaderboard.get_leaderboard("all", "basic")[0]["latency_ms"] == 400.0
+

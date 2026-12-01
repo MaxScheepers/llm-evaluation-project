@@ -9,9 +9,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from scoring.base import FailureType
+
 ModelType = Literal["local", "cloud"]
 ResultStatus = Literal["ok", "error", "judge_error"]
-ScoringMethod = Literal["final_answer", "exact_match", "label_match", "llm_judge", "unit_tests"]
+ScoringMethod = Literal["final_answer", "label_match", "llm_judge", "unit_tests"]
 
 
 class ApiModel(BaseModel):
@@ -101,6 +103,13 @@ class LeaderboardRow(ApiModel):
     n_datasets_total: int | None = None
 
 
+class ExcludedResults(ApiModel):
+    """Results that "Last Run" / "All Runs" leave out, by reason."""
+
+    task_changed: int
+    judge_changed: int
+
+
 class CategoryScore(ApiModel):
     category: str
     avg_score: float
@@ -114,11 +123,8 @@ class JudgeCheck(ApiModel):
 
 
 class JudgeFields(ApiModel):
-    """llm_judge results only; None otherwise. judge_correctness and judge_completeness
-    are set in runs from before scoring version 5 only."""
+    """llm_judge results only; None otherwise."""
 
-    judge_correctness: float | None
-    judge_completeness: float | None
     judge_clarity: float | None
     judge_reasoning: str | None
     judge_model: str | None
@@ -147,8 +153,12 @@ class ResultFields(JudgeFields):
     error_message: str | None
     task_hash: str | None
     task_changed: bool
-    # unit_tests results only; None otherwise and for changed tasks.
-    unit_tests: list[UnitTestCase] | None
+    # Why the model stopped; "length" = cut off. None if unknown (older results, failed calls).
+    finish_reason: str | None
+    # Why points are missing (final_answer, unit_tests); None otherwise.
+    score_note: str | None
+    failure_type: FailureType | None  # final_answer results that scored 0 only
+    unit_tests: list[UnitTestCase] | None  # unit_tests results only
 
 
 class ModelTaskResult(ResultFields):

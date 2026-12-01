@@ -28,7 +28,7 @@ class FakeModel:
 
 def _task(task_id, category):
     return {"id": task_id, "category": category, "prompt": "p",
-            "reference_answer": "r", "scoring_method": "exact_match"}
+            "reference_answer": "r", "scoring_method": "label_match"}
 
 
 # Two categories of different size: 5 tasks in "a", 3 in "b".

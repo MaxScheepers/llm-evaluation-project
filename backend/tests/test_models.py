@@ -12,6 +12,7 @@ import pytest
 import config
 import models
 import ollama_client
+from scoring import llm_judge
 
 
 def test_no_keys_returns_only_ollama_models(monkeypatch):
@@ -50,11 +51,10 @@ def test_groq_constructor_failure_skips_groq_without_raising(monkeypatch):
 
 
 def test_judge_model_is_not_a_test_model(monkeypatch):
-    import scoring
 
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
     tested = [m.ollama_model_name for m in models.build_default_models() if m.provider == "ollama"]
-    assert scoring.JUDGE_MODEL not in tested
+    assert llm_judge.JUDGE_MODEL not in tested
 
 
 def test_groq_sdk_retries_are_disabled(monkeypatch):
@@ -76,7 +76,7 @@ class _FakeResponse:
         pass
 
     def json(self):
-        return {"response": " hi "}
+        return {"response": " hi ", "done_reason": "length"}
 
 
 def test_ollama_sends_the_shared_generation_config(monkeypatch):
@@ -98,8 +98,8 @@ def test_ollama_sends_the_shared_generation_config(monkeypatch):
 
     monkeypatch.setattr(ollama_client.httpx, "AsyncClient", FakeClient)
     response = asyncio.run(models.OllamaModel("llama3.1:8b").generate("p"))
-    assert response.text == "hi"
-    assert sent["options"] == models.GENERATION_CONFIG
+    assert (response.text, response.finish_reason) == ("hi", "length")
+    assert sent["options"] == {"temperature": 0.0, "seed": 42, "num_predict": 1024}
 
 
 def test_groq_sends_the_shared_generation_config(monkeypatch):
@@ -110,14 +110,16 @@ def test_groq_sends_the_shared_generation_config(monkeypatch):
     async def create(**kwargs):
         sent.update(kwargs)
         message = types.SimpleNamespace(content=" hi ")
-        return types.SimpleNamespace(choices=[types.SimpleNamespace(message=message)])
+        return types.SimpleNamespace(choices=[types.SimpleNamespace(message=message, finish_reason="stop")])
 
     model._client = types.SimpleNamespace(
         chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=create))
     )
-    assert asyncio.run(model.generate("p")).text == "hi"
+    response = asyncio.run(model.generate("p"))
+    assert (response.text, response.finish_reason) == ("hi", "stop")
     assert sent["temperature"] == models.GENERATION_CONFIG["temperature"]
     assert sent["seed"] == models.GENERATION_CONFIG["seed"]
+    assert sent["max_tokens"] == models.GENERATION_CONFIG["max_output_tokens"]
 
 
 def test_groq_answer_without_content_raises_a_clear_error(monkeypatch):

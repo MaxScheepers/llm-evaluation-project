@@ -127,7 +127,7 @@ def load_tasks(dataset: str) -> list[dict[str, Any]]:
 
 def sync_tasks() -> None:
     """Write the tasks of every dataset into the database (the files are the source of truth)."""
-    upsert_tasks([task for tasks in load_datasets().values() for task in tasks])
+    upsert_tasks([task for tasks in load_datasets().values() for task in tasks], retire_others=True)
 
 
 def _rotation_key(task_id: str, coverage: dict[str, int], salt: int) -> tuple[int, str]:
@@ -200,6 +200,10 @@ async def _evaluate_single(
         )
         return
 
+    base["finish_reason"] = response.finish_reason
+    if response.finish_reason == "length":
+        log.warning("answer cut off at the output limit: model=%s  task=%s", model.model_id, task["id"])
+
     # 2. Scoring. The answer is valid even if scoring fails, so keep it.
     #    The judge runs on Ollama and takes an Ollama slot. The model slot above is
     #    already released, so slots are never held while waiting for another one.
@@ -225,10 +229,8 @@ async def _evaluate_single(
     insert_result(
         **base, model_answer=response.text, correctness_score=scored.score,
         latency_ms=response.latency_ms,
-        # unit_tests: which tests failed and why. final_answer: why it scored 0. NULL
-        # otherwise. The status stays 'ok': this is a valid (low) score, not a scoring error. error_message is
-        # the one free-text column for such notes; the UI shows it under the result.
-        error_message=_score_note(scored),
+        # Why points are missing. The status stays 'ok': a low score is not an error.
+        score_details=scored.details(),
         judge_clarity=detail.clarity if detail else None,
         judge_reasoning=detail.reasoning if detail else None,
         judge_model=detail.model if detail else None,
@@ -282,15 +284,6 @@ async def _warm_up(models: list[BaseModel], include_judge: bool) -> None:
             log.warning("warm-up of %s failed (%s: %s), continuing", name, type(exc).__name__, exc)
         else:
             log.info("warm-up of %s took %.1fs", name, time.perf_counter() - started)
-
-
-def _score_note(scored: ScoredAnswer) -> str | None:
-    """Why points are missing: the scorer's note, or the unit test summary when a test
-    failed. A full score needs no note."""
-    outcome = scored.tests
-    if outcome is None or outcome.passed == outcome.total:
-        return scored.note
-    return outcome.summary
 
 
 async def _score(task: dict[str, Any], model_answer: str) -> ScoredAnswer:

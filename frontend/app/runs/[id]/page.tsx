@@ -181,6 +181,11 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
                     <td className="px-4 py-2 text-right text-gray-400">{fmt(r.latency_ms, 0)}</td>
                     <td className="px-4 py-2">
                       <span className={`rounded-full px-2 py-0.5 text-xs ${STATUS_STYLE[r.status]}`}>{r.status}</span>
+                      {r.finish_reason === "length" && (
+                        <span className="ml-1 text-xs text-amber-400" title="The answer reached the output limit">
+                          cut off
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-2 text-gray-400" title={r.model_answer ?? ""}>
                       <div className="w-40 truncate lg:w-64 xl:w-80">{r.model_answer ?? "–"}</div>

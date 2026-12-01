@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -50,7 +51,7 @@ def test_a_changed_checklist_changes_the_task_hash():
 
 def test_init_db_adds_the_rubric_column_to_an_existing_database(tmp_path, monkeypatch):
     path = tmp_path / "eval.db"
-    with sqlite3.connect(path) as conn:
+    with closing(sqlite3.connect(path)) as conn:
         conn.execute("CREATE TABLE tasks (id TEXT PRIMARY KEY, category TEXT, prompt TEXT, "
                      "reference_answer TEXT, scoring_method TEXT, dataset TEXT, tests TEXT)")
     monkeypatch.setattr(db, "DB_PATH", path)

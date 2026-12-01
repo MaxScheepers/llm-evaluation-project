@@ -1,5 +1,5 @@
 """
-Tests for scoring.py.
+Tests for the scoring package: rules, judge and dispatcher.
 
 No network calls: the Ollama judge call is replaced by a fake that returns canned responses.
 """
@@ -11,6 +11,7 @@ import json
 import pytest
 
 import scoring
+from scoring import llm_judge
 
 RUBRIC = {"must": ["MUST_A", "MUST_B"], "must_not": ["NOT_C"]}
 
@@ -25,7 +26,7 @@ def _reply(applies=None, clarity=5):
 
 def _patch_judge(monkeypatch, applies=None, clarity=5, content=None, error=None):
     """
-    Patch scoring._ollama_judge_call; `content` replaces the reply built by _reply.
+    Patch llm_judge._ollama_judge_call; `content` replaces the reply built by _reply.
     Returns the list that records (prompt, schema).
     """
     calls: list[tuple[str, dict]] = []
@@ -36,65 +37,16 @@ def _patch_judge(monkeypatch, applies=None, clarity=5, content=None, error=None)
             raise error
         return content if content is not None else _reply(applies, clarity)
 
-    monkeypatch.setattr(scoring, "_ollama_judge_call", fake)
+    monkeypatch.setattr(llm_judge, "_ollama_judge_call", fake)
     return calls
 
 
+async def _score(*args, **kwargs) -> float:
+    return (await scoring.score_detailed(*args, **kwargs)).score
+
+
 def _judge(question="q", answer="a", rubric=RUBRIC):
-    return asyncio.run(scoring.judge(question, rubric, answer))
-
-
-# ---------------------------------------------------------------------------
-# exact_match
-# ---------------------------------------------------------------------------
-
-def test_exact_match_ignores_case_and_punctuation():
-    assert scoring.exact_match("Paris", "The capital is paris.") == 5.0
-
-
-def test_exact_match_no_match_returns_zero():
-    assert scoring.exact_match("Paris", "Berlin") == 0.0
-
-
-def test_exact_match_collapses_whitespace():
-    assert scoring.exact_match("New   York", "new york") == 5.0
-    assert scoring.exact_match("New\tYork", "new\nyork") == 5.0
-
-
-def test_exact_match_empty_reference_always_matches():
-    # Empty string is a substring of everything. Documents current behaviour.
-    assert scoring.exact_match("", "anything") == 5.0
-
-
-def test_exact_match_empty_answer_never_matches_non_empty_reference():
-    assert scoring.exact_match("paris", "") == 0.0
-
-
-def test_exact_match_both_empty_matches():
-    assert scoring.exact_match("", "") == 5.0
-
-
-def test_exact_match_accepts_alternatives():
-    assert scoring.exact_match("8|eight", "There are eight planets.") == 5.0
-    assert scoring.exact_match("8|eight", "There are 8 planets.") == 5.0
-    assert scoring.exact_match("8|eight", "There are nine planets.") == 0.0
-
-
-def test_exact_match_requires_whole_words():
-    assert scoring.exact_match("Au", "The symbol is Au.") == 5.0
-    assert scoring.exact_match("Au", "Silver is Ag because it is shiny.") == 0.0
-    assert scoring.exact_match("1945", "It ended in 19450.") == 0.0
-
-
-def test_exact_match_joins_digit_groups():
-    assert scoring.exact_match("299792458", "299 792 458 m/s") == 5.0
-    assert scoring.exact_match("299792458", "299,792,458 m/s") == 5.0
-    assert scoring.exact_match("299792458", "about 300 000 000 m/s") == 0.0
-
-
-def test_exact_match_keeps_umlauts():
-    assert scoring.exact_match("naïve", "Naïve!") == 5.0
-    assert scoring.exact_match("Müller", "herr müller") == 5.0
+    return asyncio.run(llm_judge.judge(question, rubric, answer))
 
 
 # ---------------------------------------------------------------------------
@@ -117,7 +69,7 @@ def test_exact_match_keeps_umlauts():
 ])
 def test_final_answer_accepts(reference, reply):
     result = scoring.final_answer(reference, reply)
-    assert result.score == 5.0 and result.note is None
+    assert result.score == 5.0 and result.note is None and result.failure_type is None
 
 
 @pytest.mark.parametrize("reference, reply", [
@@ -145,36 +97,56 @@ def test_final_answer_needs_the_answer_line_at_the_end(reply):
     assert result.score == 0.0 and "no 'Answer: <value>' line" in result.note
 
 
+@pytest.mark.parametrize("reference, reply, failure_type", [
+    ("Canberra", "It is Canberra.", "missing_line"),
+    ("60", "Answer: 60 km/h", "extra_text"),
+    ("60", "Answer: 60km", "extra_text"),
+    ("4", "Answer: $4 change", "extra_text"),
+    ("Canberra", "Answer: Canberra (ACT)", "extra_text"),
+    ("8|eight", "Answer: eight planets", "extra_text"),
+    ("60", "Answer: 65 km/h", "wrong_value"),
+    ("1945", "Answer: 19450", "wrong_value"),
+    ("5", "Answer: 5/8", "wrong_value"),
+    ("5", "Answer: 5.5 hours", "wrong_value"),
+    ("5", "Answer: -5 degrees", "wrong_value"),
+    ("Canberra", "Answer: Sydney, not Canberra", "wrong_value"),
+    ("Au", "Answer: Aurum", "wrong_value"),
+])
+def test_final_answer_names_the_kind_of_failure(reference, reply, failure_type):
+    result = scoring.final_answer(reference, reply)
+    assert result.score == 0.0 and result.failure_type == failure_type
+
+
 # ---------------------------------------------------------------------------
 # judge_score
 # ---------------------------------------------------------------------------
 
 def _verdicts(must=(), must_not=()):
     """Verdicts from pass flags: True means the item is passed."""
-    return [scoring.CriterionVerdict("must", "m", ok, "") for ok in must] + [
-        scoring.CriterionVerdict("must_not", "n", not ok, "") for ok in must_not
+    return [llm_judge.CriterionVerdict("must", "m", ok, "") for ok in must] + [
+        llm_judge.CriterionVerdict("must_not", "n", not ok, "") for ok in must_not
     ]
 
 
 def test_score_is_85_percent_content_and_15_percent_clarity():
     # 2 of 4 -> content 2.5; clarity 3 -> 2.5 points
-    assert scoring.judge_score(_verdicts(must=[True, True, False, False]), 3) == 2.5
+    assert llm_judge.judge_score(_verdicts(must=[True, True, False, False]), 3) == 2.5
     # all fulfilled, worst clarity -> 0.85 * 5
-    assert scoring.judge_score(_verdicts(must=[True], must_not=[True]), 1) == 4.25
-    assert scoring.judge_score(_verdicts(must=[True], must_not=[True]), 5) == 5.0
+    assert llm_judge.judge_score(_verdicts(must=[True], must_not=[True]), 1) == 4.25
+    assert llm_judge.judge_score(_verdicts(must=[True], must_not=[True]), 5) == 5.0
 
 
 def test_score_is_zero_for_any_violated_must_not():
-    assert scoring.judge_score(_verdicts(must=[True, True], must_not=[True, False]), 5) == 0.0
+    assert llm_judge.judge_score(_verdicts(must=[True, True], must_not=[True, False]), 5) == 0.0
 
 
 def test_score_is_zero_when_no_must_item_is_fulfilled():
-    assert scoring.judge_score(_verdicts(must=[False, False], must_not=[True]), 5) == 0.0
+    assert llm_judge.judge_score(_verdicts(must=[False, False], must_not=[True]), 5) == 0.0
 
 
 def test_score_needs_a_must_item():
     with pytest.raises(ValueError):
-        scoring.judge_score(_verdicts(must_not=[True]), 5)
+        llm_judge.judge_score(_verdicts(must_not=[True]), 5)
 
 
 # ---------------------------------------------------------------------------
@@ -190,7 +162,7 @@ def test_judge_sends_the_whole_checklist_in_one_call(monkeypatch):
     assert "s1: MUST_A\ns2: MUST_B\ns3: NOT_C" in prompt
     assert schema["required"] == ["s1", "s2", "s3", "clarity"]
     assert result.score == 5.0 and result.reasoning is None
-    assert result.model == scoring.JUDGE_MODEL
+    assert result.model == llm_judge.JUDGE_MODEL
 
 
 def test_judge_reports_failed_items(monkeypatch):
@@ -258,12 +230,12 @@ def test_judge_error_without_a_response_has_no_raw(monkeypatch):
 
 
 def test_judge_prompt_formats_without_leftover_placeholders():
-    formatted = scoring._JUDGE_PROMPT.format(question="q", model_answer="m", statements="s1: c")
+    formatted = llm_judge._JUDGE_PROMPT.format(question="q", model_answer="m", statements="s1: c")
     assert '{"s1"' in formatted and "{statements}" not in formatted
 
 
 def test_judge_prompt_hash_follows_the_prompt_text():
-    expected = hashlib.sha256(scoring._JUDGE_PROMPT.encode("utf-8")).hexdigest()[:16]
+    expected = hashlib.sha256(llm_judge._JUDGE_PROMPT.encode("utf-8")).hexdigest()[:16]
     assert scoring.JUDGE_PROMPT_HASH == expected
 
 
@@ -274,25 +246,21 @@ def test_judge_call_asks_for_the_schema_with_a_fixed_seed(monkeypatch):
         sent.update(payload)
         return {"message": {"content": "x"}}
 
-    monkeypatch.setattr(scoring, "ollama_post", fake_post)
-    schema = scoring._verdict_schema(2)
-    asyncio.run(scoring._ollama_judge_call("p", schema))
+    monkeypatch.setattr(llm_judge, "ollama_post", fake_post)
+    schema = llm_judge._verdict_schema(2)
+    asyncio.run(llm_judge._ollama_judge_call("p", schema))
     assert sent["format"] == schema
-    assert sent["options"] == {"temperature": 0.0, "seed": scoring.JUDGE_SEED, "num_ctx": scoring.JUDGE_NUM_CTX}
+    assert sent["options"] == {"temperature": 0.0, "seed": llm_judge.JUDGE_SEED, "num_ctx": llm_judge.JUDGE_NUM_CTX}
     # evidence first: the judge writes it down before it decides
     assert list(schema["properties"]["s2"]["properties"]) == ["evidence", "applies"]
 
 
 # ---------------------------------------------------------------------------
-# score() dispatcher
+# score_detailed() dispatcher
 # ---------------------------------------------------------------------------
 
-def test_score_routes_exact_match():
-    assert asyncio.run(scoring.score("exact_match", "q", "Paris", "paris")) == 5.0
-
-
 def test_score_routes_final_answer():
-    assert asyncio.run(scoring.score("final_answer", "q", "Paris", "Answer: Paris")) == 5.0
+    assert asyncio.run(_score("final_answer", "q", "Paris", "Answer: Paris")) == 5.0
 
 
 def test_score_detailed_carries_judge_details_only_for_llm_judge(monkeypatch):
@@ -305,18 +273,18 @@ def test_score_detailed_carries_judge_details_only_for_llm_judge(monkeypatch):
     monkeypatch.setattr(scoring, "judge", fake_judge)
     judged = asyncio.run(scoring.score_detailed("llm_judge", "q", "r", "a", rubric=RUBRIC))
     assert judged.score == 3.5 and judged.judge is detail
-    plain = asyncio.run(scoring.score_detailed("exact_match", "q", "Paris", "paris"))
+    plain = asyncio.run(scoring.score_detailed("label_match", "q", "fraud", "fraud"))
     assert plain.score == 5.0 and plain.judge is None
 
 
 @pytest.mark.parametrize("rubric", [None, {"must": [], "must_not": ["x"]}])
 def test_score_llm_judge_needs_a_checklist(rubric):
     with pytest.raises(ValueError):
-        asyncio.run(scoring.score("llm_judge", "q", "r", "a", rubric=rubric))
+        asyncio.run(_score("llm_judge", "q", "r", "a", rubric=rubric))
 
 
 def test_score_routes_label_match():
-    assert asyncio.run(scoring.score("label_match", "q", "fraud", "Fraud.")) == 5.0
+    assert asyncio.run(_score("label_match", "q", "fraud", "Fraud.")) == 5.0
 
 
 # ---------------------------------------------------------------------------
@@ -335,8 +303,17 @@ def test_label_match_treats_underscores_spaces_and_dashes_alike(answer):
 
 @pytest.mark.parametrize("answer", ["not payments but fraud", "fraud or payments", "The queue is fraud", ""])
 def test_label_match_rejects_anything_but_one_label(answer):
-    # exact_match would count these as hits; a classifier must commit to one label
+    # A classifier must commit to one label, so a mentioned label is not enough.
     assert scoring.label_match("fraud", answer) == 0.0
+
+
+@pytest.mark.parametrize("reference, answer", [
+    ("naïve", "Naïve!"),
+    ("299792458", "299,792,458"),
+    ("account access", "account\t  access"),
+])
+def test_label_match_normalises_case_punctuation_digit_groups_and_spaces(reference, answer):
+    assert scoring.label_match(reference, answer) == 5.0
 
 
 def test_label_match_accepts_alternatives():
@@ -348,12 +325,12 @@ def test_every_scoring_method_is_dispatched():
         if method == "llm_judge":  # needs the judge, covered above
             continue
         if method == "unit_tests":  # covered in depth in test_unit_tests.py
-            assert asyncio.run(scoring.score(method, "q", "x", "x = 1", ["assert x == 1"])) == 5.0
+            assert asyncio.run(_score(method, "q", "x", "x = 1", ["assert x == 1"])) == 5.0
             continue
         answer = "Answer: x" if method == "final_answer" else "x"
-        assert asyncio.run(scoring.score(method, "q", "x", answer)) == 5.0
+        assert asyncio.run(_score(method, "q", "x", answer)) == 5.0
 
 
 def test_score_unknown_method_raises():
     with pytest.raises(ValueError):
-        asyncio.run(scoring.score("does_not_exist", "q", "r", "a"))
+        asyncio.run(_score("does_not_exist", "q", "r", "a"))

@@ -7,20 +7,39 @@ Schema: models, tasks, runs (evaluation sessions), and results (per-task scores)
 import hashlib
 import json
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
-from config import DB_PATH
-from scoring import SCORING_VERSION, judge_checks, unit_test_cases
+from config import DB_PATH, JUDGE_MODEL
+from scoring import JUDGE_PROMPT_HASH, SCORING_VERSION, judge_checks
 
 # Dataset that tasks and runs belong to when none is given.
 DEFAULT_DATASET = "basic"
 
 
-def get_connection() -> sqlite3.Connection:
+@contextmanager
+def get_connection() -> Iterator[sqlite3.Connection]:
+    """One transaction on its own connection: commit at the end of the block, rollback if
+    it raises, and close the connection in both cases."""
     conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        with conn:  # sqlite3's own context manager commits or rolls back, but never closes
+            yield conn
+    finally:
+        conn.close()
+
+
+# Columns added after the first schema; databases created before lack them. Old rows keep
+# NULL, nothing is converted.
+_ADDED_COLUMNS = (
+    ("tasks", "rubric", "TEXT"),
+    ("results", "score_details", "TEXT"),
+    ("results", "finish_reason", "TEXT"),
+    ("tasks", "current_hash", "TEXT"),
+)
 
 
 def init_db() -> None:
@@ -44,7 +63,8 @@ def init_db() -> None:
                 scoring_method   TEXT NOT NULL,  -- see scoring.SCORING_METHODS
                 dataset          TEXT NOT NULL DEFAULT 'basic',
                 tests            TEXT,           -- unit_tests only: JSON list of asserts; else NULL
-                rubric           TEXT            -- llm_judge only: JSON {"must", "must_not"}; else NULL
+                rubric           TEXT,           -- llm_judge only: JSON {"must", "must_not"}; else NULL
+                current_hash     TEXT            -- task_hash of the task today; NULL = no longer in a dataset
             );
 
             CREATE TABLE IF NOT EXISTS runs (
@@ -72,10 +92,10 @@ def init_db() -> None:
                 latency_ms         REAL,
                 scored_at          TEXT DEFAULT (datetime('now')),
                 status             TEXT NOT NULL DEFAULT 'ok',  -- 'ok' | 'error' | 'judge_error'
-                error_message      TEXT,
-                judge_correctness  REAL,   -- llm_judge only: the three criteria (1-5)
-                judge_completeness REAL,
-                judge_clarity      REAL,
+                error_message      TEXT,   -- why the model call or the scoring failed; else NULL
+                finish_reason      TEXT,   -- why the model stopped; "length" = cut off at the output limit
+                score_details      TEXT,   -- JSON {"note", "failure_type", "unit_tests"}, see ScoredAnswer
+                judge_clarity      REAL,   -- llm_judge only: the clarity grade (1-5)
                 judge_reasoning    TEXT,
                 judge_model        TEXT,
                 judge_raw          TEXT,   -- raw judge output, also kept when it was unusable
@@ -87,9 +107,9 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_results_run    ON results(run_id);
             CREATE INDEX IF NOT EXISTS idx_results_status ON results(status);
         """)
-        # Added with scoring version 5; databases created before lack the column.
-        if "rubric" not in {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}:
-            conn.execute("ALTER TABLE tasks ADD COLUMN rubric TEXT")
+        for table, column, column_type in _ADDED_COLUMNS:
+            if column not in {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {column_type}")
 
 
 # ---------------------------------------------------------------------------
@@ -137,7 +157,12 @@ def task_rubric(task: dict[str, Any]) -> dict[str, list[str]] | None:
     return rubric
 
 
-def upsert_tasks(tasks: list[dict[str, Any]]) -> None:
+def upsert_tasks(tasks: list[dict[str, Any]], retire_others: bool = False) -> None:
+    """
+    Insert or update tasks. With retire_others, `tasks` is the full list of all datasets:
+    any other task in the database is marked as removed. It stays in the table, because
+    old results refer to it.
+    """
     rows = []
     for t in tasks:
         tests = _task_tests(t)
@@ -146,12 +171,17 @@ def upsert_tasks(tasks: list[dict[str, Any]]) -> None:
             "dataset": DEFAULT_DATASET, **t,
             "tests": json.dumps(tests) if tests else None,
             "rubric": json.dumps(rubric, ensure_ascii=False) if rubric else None,
+            "current_hash": task_hash(t),
         })
     with get_connection() as conn:
+        if retire_others:
+            conn.execute("UPDATE tasks SET current_hash = NULL")
         conn.executemany(
             """INSERT OR REPLACE INTO tasks
-                   (id, category, prompt, reference_answer, scoring_method, dataset, tests, rubric)
-               VALUES (:id, :category, :prompt, :reference_answer, :scoring_method, :dataset, :tests, :rubric)""",
+                   (id, category, prompt, reference_answer, scoring_method, dataset, tests, rubric,
+                    current_hash)
+               VALUES (:id, :category, :prompt, :reference_answer, :scoring_method, :dataset, :tests, :rubric,
+                       :current_hash)""",
             rows,
         )
 
@@ -227,7 +257,9 @@ def fail_stale_runs() -> int:
 def reset_results() -> None:
     """Delete all results and runs from the database."""
     with get_connection() as conn:
-        conn.executescript("DELETE FROM results; DELETE FROM runs;")
+        # Not executescript: it would commit between the two statements.
+        conn.execute("DELETE FROM results")
+        conn.execute("DELETE FROM runs")
 
 
 # ---------------------------------------------------------------------------
@@ -244,18 +276,19 @@ def insert_result(
     latency_ms: float | None,
     status: str = "ok",
     error_message: str | None = None,
-    judge_correctness: float | None = None,
-    judge_completeness: float | None = None,
     judge_clarity: float | None = None,
     judge_reasoning: str | None = None,
     judge_model: str | None = None,
     judge_raw: str | None = None,
     task_hash: str | None = None,
+    score_details: dict[str, Any] | None = None,
+    finish_reason: str | None = None,
 ) -> None:
     """
     Persist one result. status is 'ok', 'error' (model call failed) or
     'judge_error' (answer exists, scoring failed). Only 'ok' rows count in statistics,
     so non-ok rows should carry NULL for the values that could not be measured.
+    score_details says why an 'ok' row lost points (see scoring.ScoredAnswer.details).
     The judge_* values and task_hash record how the result came about (see traceability).
     """
     with get_connection() as conn:
@@ -263,13 +296,14 @@ def insert_result(
             """INSERT INTO results
                (run_id, model_id, task_id, run_index, model_answer,
                 correctness_score, latency_ms, status, error_message,
-                judge_correctness, judge_completeness, judge_clarity, judge_reasoning,
-                judge_model, judge_raw, task_hash)
+                judge_clarity, judge_reasoning, judge_model, judge_raw, task_hash, score_details,
+                finish_reason)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (run_id, model_id, task_id, run_index, model_answer,
              correctness_score, latency_ms, status, error_message,
-             judge_correctness, judge_completeness, judge_clarity, judge_reasoning,
-             judge_model, judge_raw, task_hash),
+             judge_clarity, judge_reasoning, judge_model, judge_raw, task_hash,
+             json.dumps(score_details, ensure_ascii=False) if score_details else None,
+             finish_reason),
         )
 
 
@@ -278,14 +312,41 @@ def insert_result(
 # Uses the named parameter :scoring_version.
 COMPARABLE_RUN = "status = 'completed' AND COALESCE(scoring_version, 1) = :scoring_version"
 
+# Which results of a comparable run may be aggregated: both fragments below must hold.
+# They expect the results table under the alias r.
+# The task still exists and has not been edited since (results without a hash count as unedited).
+TASK_IS_CURRENT = """EXISTS (
+    SELECT 1 FROM tasks task WHERE task.id = r.task_id AND task.current_hash IS NOT NULL
+      AND (r.task_hash IS NULL OR r.task_hash = task.current_hash))"""
+# For judged tasks, the run used today's judge model and prompt. Uses the named parameters
+# :judge_model and :judge_prompt_hash.
+JUDGE_IS_CURRENT = """EXISTS (
+    SELECT 1 FROM tasks task JOIN runs run ON run.id = r.run_id WHERE task.id = r.task_id
+      AND (task.scoring_method != 'llm_judge'
+           OR (run.judge_model = :judge_model AND run.judge_prompt_hash = :judge_prompt_hash)))"""
+COMPARABLE_RESULT = f"{TASK_IS_CURRENT} AND {JUDGE_IS_CURRENT}"
 
-def with_task_changed(row: sqlite3.Row) -> dict[str, Any]:
-    """Result row as a dict, plus task_changed (the task was edited after the result was
-    made; results without a stored hash count as unchanged), unit_tests and judge_checks."""
+
+def comparable_params() -> dict[str, Any]:
+    """The named parameters of COMPARABLE_RUN and COMPARABLE_RESULT."""
+    return {"scoring_version": SCORING_VERSION, "judge_model": JUDGE_MODEL,
+            "judge_prompt_hash": JUDGE_PROMPT_HASH}
+
+
+def result_dict(row: sqlite3.Row) -> dict[str, Any]:
+    """
+    A result row, joined with its task, as the API returns it. Adds task_changed (the task
+    was edited after the result was made; results without a stored hash count as unchanged)
+    and judge_checks, and unpacks score_details into score_note, failure_type and
+    unit_tests (None for results without them, and for results made before they existed).
+    """
     result = dict(row)
     stored = result["task_hash"]
     result["task_changed"] = stored is not None and stored != task_hash(result)
-    result["unit_tests"] = _unit_test_results(result)
+    details = json.loads(result.pop("score_details") or "{}")
+    result["score_note"] = details.get("note")
+    result["failure_type"] = details.get("failure_type")
+    result["unit_tests"] = details.get("unit_tests")
     result["judge_checks"] = judge_checks(result["judge_raw"])
     del result["scoring_method"]
     del result["tests"]  # only needed above; the tasks page shows them
@@ -293,47 +354,39 @@ def with_task_changed(row: sqlite3.Row) -> dict[str, Any]:
     return result
 
 
-def _unit_test_results(result: dict[str, Any]) -> list[dict[str, Any]] | None:
-    """Pass or fail per test of a valid unit_tests result. None for other results, and
-    for a changed task: its current tests are not the ones the result was scored with."""
-    if result["scoring_method"] != "unit_tests" or result["status"] != "ok" or result["task_changed"]:
-        return None
-    tests = _task_tests(result)
-    if not tests or result["correctness_score"] is None:
-        return None
-    return unit_test_cases(tests, result["correctness_score"], result["error_message"])
-
-
 # ---------------------------------------------------------------------------
 # Tasks and runs for the UI
 # ---------------------------------------------------------------------------
 
 def get_task_stats() -> dict[str, dict[str, Any]]:
-    """Per task over all comparable runs (as scope "all"): valid results and their average score."""
+    """Per task, over the results that scope "all" counts: valid results and their average score."""
     with get_connection() as conn:
         rows = conn.execute(
-            f"""SELECT task_id, COUNT(*) AS n_valid, AVG(correctness_score) AS avg_score
-                FROM results
-                WHERE status = 'ok' AND correctness_score IS NOT NULL
-                  AND run_id IN (SELECT id FROM runs WHERE {COMPARABLE_RUN})
-                GROUP BY task_id""",
-            {"scoring_version": SCORING_VERSION},
+            f"""SELECT r.task_id, COUNT(*) AS n_valid, AVG(r.correctness_score) AS avg_score
+                FROM results r
+                WHERE r.status = 'ok' AND r.correctness_score IS NOT NULL
+                  AND r.run_id IN (SELECT id FROM runs WHERE {COMPARABLE_RUN})
+                  AND {COMPARABLE_RESULT}
+                GROUP BY r.task_id""",
+            comparable_params(),
         ).fetchall()
     return {r["task_id"]: {"n_valid": r["n_valid"], "avg_score": r["avg_score"]} for r in rows}
 
 
 def get_task_coverage(dataset: str) -> dict[str, int]:
     """
-    Per task of `dataset`: in how many comparable runs (as scope "all") it has at least one
-    result. A limited run picks the least covered tasks, so small runs rotate through the dataset.
+    Per task of `dataset`: in how many comparable runs it has at least one result that
+    scope "all" counts. A limited run picks the least covered tasks, so small runs rotate
+    through the dataset, and an edited task starts again at zero.
     """
     with get_connection() as conn:
         rows = conn.execute(
-            f"""SELECT task_id, COUNT(DISTINCT run_id) AS n_runs
-                FROM results
-                WHERE run_id IN (SELECT id FROM runs WHERE {COMPARABLE_RUN} AND dataset = :dataset)
-                GROUP BY task_id""",
-            {"scoring_version": SCORING_VERSION, "dataset": dataset},
+            f"""SELECT r.task_id, COUNT(DISTINCT r.run_id) AS n_runs
+                FROM results r
+                WHERE r.run_id IN (SELECT id FROM runs WHERE {COMPARABLE_RUN} AND dataset = :dataset)
+                  AND {COMPARABLE_RESULT}
+                GROUP BY r.task_id""",
+            {**comparable_params(), "dataset": dataset},
         ).fetchall()
     return {r["task_id"]: r["n_runs"] for r in rows}
 
@@ -381,8 +434,8 @@ def get_run_results(run_id: int) -> list[dict[str, Any]]:
             """SELECT r.id, r.model_id, m.name AS model_name, m.type AS model_type,
                       r.task_id, t.category, t.prompt, t.reference_answer, t.scoring_method, t.tests, t.rubric,
                       r.run_index, r.model_answer, r.correctness_score, r.latency_ms,
-                      r.status, r.error_message,
-                      r.judge_correctness, r.judge_completeness, r.judge_clarity,
+                      r.status, r.error_message, r.score_details, r.finish_reason,
+                      r.judge_clarity,
                       r.judge_reasoning, r.judge_model, r.judge_raw,
                       r.task_hash, r.scored_at
                FROM results r
@@ -394,6 +447,5 @@ def get_run_results(run_id: int) -> list[dict[str, Any]]:
         ).fetchall()
     results = []
     for row in rows:
-        result = with_task_changed(row)
-        results.append(result)
+        results.append(result_dict(row))
     return results

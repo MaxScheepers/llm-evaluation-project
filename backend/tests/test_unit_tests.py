@@ -15,7 +15,8 @@ import pytest
 import database as db
 import evaluator
 import scoring
-from scoring import ScoredAnswer, UnitTestOutcome
+from scoring import ScoredAnswer
+from scoring import unit_tests as runner
 
 AVERAGE_TESTS = [
     "assert average([1, 2, 3, 4]) == 2.5",
@@ -39,7 +40,7 @@ def _run(answer: str, tests: list[str] = AVERAGE_TESTS) -> ScoredAnswer:
 def test_correct_code_scores_five():
     scored = _run(CORRECT)
     assert scored.score == 5.0
-    assert scored.tests == UnitTestOutcome(4, 4, "4/4 tests passed")
+    assert (scored.tests.passed, scored.tests.total, scored.tests.summary) == (4, 4, "4/4 tests passed")
 
 
 def test_partially_correct_code_scores_the_passed_fraction():
@@ -73,7 +74,7 @@ def test_sys_exit_at_import_scores_zero():
 
 
 def test_infinite_loop_scores_zero_within_the_timeout(monkeypatch):
-    monkeypatch.setattr(scoring, "UNIT_TEST_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(runner, "UNIT_TEST_TIMEOUT_S", 0.5)
     started = time.perf_counter()
     scored = _run(CORRECT + "while True:\n    pass\n")
     assert time.perf_counter() - started < 3.0
@@ -82,7 +83,7 @@ def test_infinite_loop_scores_zero_within_the_timeout(monkeypatch):
 
 
 def test_infinite_loop_inside_a_test_scores_zero(monkeypatch):
-    monkeypatch.setattr(scoring, "UNIT_TEST_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(runner, "UNIT_TEST_TIMEOUT_S", 0.5)
     looping = "def average(numbers):\n    while not numbers:\n        pass\n    return sum(numbers) / len(numbers)\n"
     assert _run(looping).score == 0.0
 
@@ -109,25 +110,25 @@ def test_fenced_block_with_prose_around_is_extracted():
 
 
 def test_plain_fence_and_leading_prose_without_fence_are_handled():
-    assert scoring.extract_code(f"```\n{CORRECT}```") == CORRECT.rstrip("\n")
-    assert scoring.extract_code(f"Sure! Here it is:\n{CORRECT}").strip() == CORRECT.strip()
-    assert scoring.extract_code(CORRECT).strip() == CORRECT.strip()
+    assert runner.extract_code(f"```\n{CORRECT}```") == CORRECT.rstrip("\n")
+    assert runner.extract_code(f"Sure! Here it is:\n{CORRECT}").strip() == CORRECT.strip()
+    assert runner.extract_code(CORRECT).strip() == CORRECT.strip()
 
 
 def test_unfenced_prose_after_the_code_is_dropped_but_code_before_a_def_kept():
     answer = f"Here you go:\n{CORRECT}\nThis runs in O(n) time."
     assert _run(answer).score == 5.0
     with_setup = "LIMIT = 0\n" + CORRECT
-    assert scoring.extract_code(with_setup) == with_setup.strip("\n")
+    assert runner.extract_code(with_setup) == with_setup.strip("\n")
 
 
 def test_first_fenced_block_wins():
     answer = f"```python\n{CORRECT}```\nUsage:\n```python\nprint(average([1]))\n```"
-    assert scoring.extract_code(answer) == CORRECT.rstrip("\n")
+    assert runner.extract_code(answer) == CORRECT.rstrip("\n")
 
 
 def test_unclosed_fence_takes_the_rest():
-    assert scoring.extract_code(f"```python\n{CORRECT}") == CORRECT.rstrip("\n")
+    assert runner.extract_code(f"```python\n{CORRECT}") == CORRECT.rstrip("\n")
 
 
 # ---------------------------------------------------------------------------
@@ -170,20 +171,20 @@ def test_huge_output_is_capped_and_the_result_still_read():
 
 def test_files_stay_in_the_temp_dir_and_it_is_removed(monkeypatch, tmp_path):
     created: list[str] = []
-    real_mkdtemp = scoring.tempfile.mkdtemp
+    real_mkdtemp = runner.tempfile.mkdtemp
 
     def recording_mkdtemp(*args, **kwargs):
         path = real_mkdtemp(*args, **kwargs)
         created.append(path)
         return path
 
-    monkeypatch.setattr(scoring.tempfile, "mkdtemp", recording_mkdtemp)
+    monkeypatch.setattr(runner.tempfile, "mkdtemp", recording_mkdtemp)
     monkeypatch.chdir(tmp_path)
     answer = "with open('stray.txt', 'w') as f:\n    f.write('x')\n" + CORRECT
     tests = AVERAGE_TESTS + ["import os; assert os.path.exists('stray.txt')"]
     assert _run(answer, tests).score == 5.0  # the file was written, in the child's cwd
     assert not (tmp_path / "stray.txt").exists()  # not in ours
-    assert created and not any(scoring.Path(p).exists() for p in created)
+    assert created and not any(runner.Path(p).exists() for p in created)
 
 
 def test_child_gets_no_environment(monkeypatch):
@@ -240,7 +241,7 @@ def _code_task(**extra):
 
 
 def test_loader_rejects_malformed_tests_on_any_task(datasets_dir):
-    task = {**_code_task(tests="assert True"), "scoring_method": "exact_match"}
+    task = {**_code_task(tests="assert True"), "scoring_method": "label_match"}
     (datasets_dir / "alpha.json").write_text(json.dumps([task]), encoding="utf-8")
     with pytest.raises(ValueError, match="tests"):
         evaluator.load_datasets()
@@ -260,10 +261,10 @@ def test_loader_accepts_unit_tests_task_with_tests(datasets_dir):
 
 
 def test_task_hash_covers_tests_and_keeps_old_hashes():
-    base = {"prompt": "p", "reference_answer": "r", "scoring_method": "exact_match"}
+    base = {"prompt": "p", "reference_answer": "r", "scoring_method": "label_match"}
     # Tasks without tests hash exactly as before tests existed (old results stay "unchanged").
     import hashlib
-    old = hashlib.sha256(json.dumps(["p", "r", "exact_match"]).encode()).hexdigest()[:16]
+    old = hashlib.sha256(json.dumps(["p", "r", "label_match"]).encode()).hexdigest()[:16]
     assert db.task_hash(base) == old
     code = {**base, "scoring_method": "unit_tests", "tests": ["assert f() == 1"]}
     assert db.task_hash(code) != db.task_hash({**code, "tests": ["assert f() == 2"]})
@@ -281,7 +282,7 @@ def test_tests_round_trip_through_the_database(tmp_db):
     tests = ["assert f() == 1", "assert f() != 2"]
     db.upsert_tasks([{**_code_task(tests=tests), "dataset": "basic"},
                      {"id": "f1", "category": "factual", "prompt": "p", "reference_answer": "r",
-                      "scoring_method": "exact_match"}])
+                      "scoring_method": "label_match"}])
     by_id = {t["id"]: t for t in db.get_all_tasks()}
     assert by_id["c1"]["tests"] == tests
     assert by_id["f1"]["tests"] is None
@@ -308,7 +309,7 @@ def test_evaluator_passes_tests_and_stores_the_summary_as_ok(monkeypatch):
         model_id, provider, model_type = "g", "groq", "cloud"
 
         async def generate(self, prompt):
-            return ModelResponse(text=NO_EMPTY_CASE, latency_ms=5.0)
+            return ModelResponse(text=NO_EMPTY_CASE, latency_ms=5.0, finish_reason="length")
 
     rows: list[dict] = []
     monkeypatch.setattr(evaluator, "insert_result", lambda **kw: rows.append(kw))
@@ -321,15 +322,24 @@ def test_evaluator_passes_tests_and_stores_the_summary_as_ok(monkeypatch):
     asyncio.run(go())
     row = rows[0]
     assert row.get("status", "ok") == "ok"
+    assert row["finish_reason"] == "length"  # stored, and the answer is still scored
     assert row["correctness_score"] == pytest.approx(3.75)
-    assert row["error_message"].startswith("3/4 tests passed; failed: assert average([]) == 0")
+    assert row.get("error_message") is None  # a low score is not an error
+    assert row["score_details"]["note"].startswith("3/4 tests passed; failed: assert average([]) == 0")
+    assert [c["passed"] for c in row["score_details"]["unit_tests"]] == [True, False, True, True]
     assert row["judge_model"] is None
 
 
-def test_full_pass_stores_no_note():
-    assert evaluator._score_note(ScoredAnswer(5.0, tests=UnitTestOutcome(4, 4, "4/4 tests passed"))) is None
-    assert evaluator._score_note(ScoredAnswer(0.0)) is None
-    assert evaluator._score_note(ScoredAnswer(2.5, tests=UnitTestOutcome(2, 4, "2/4 tests passed"))) == "2/4 tests passed"
+def test_full_pass_stores_every_case_and_no_note():
+    scored = _run(CORRECT, AVERAGE_TESTS)
+    assert scored.note is None
+    assert scored.details() == {"note": None, "failure_type": None, "unit_tests": [
+        {"test": test, "passed": True, "error": None} for test in AVERAGE_TESTS
+    ]}
+
+
+def test_a_score_without_details_stores_nothing():
+    assert ScoredAnswer(0.0).details() is None
 
 
 # ---------------------------------------------------------------------------
@@ -350,14 +360,14 @@ def _gone(pid: int, within: float = 2.0) -> bool:
 
 def test_cancelling_the_scoring_kills_the_child(monkeypatch, tmp_path):
     procs = []
-    real_exec = scoring.asyncio.create_subprocess_exec
+    real_exec = runner.asyncio.create_subprocess_exec
 
     async def recording_exec(*args, **kwargs):
         proc = await real_exec(*args, **kwargs)
         procs.append(proc)
         return proc
 
-    monkeypatch.setattr(scoring.asyncio, "create_subprocess_exec", recording_exec)
+    monkeypatch.setattr(runner.asyncio, "create_subprocess_exec", recording_exec)
 
     # The child writes this file right before its endless loop, so the cancel cannot come
     # too early on a slow machine.
@@ -397,16 +407,16 @@ def test_parser_exhaustion_counts_as_not_compiling(monkeypatch):
     def exhausted(*args, **kwargs):
         raise RecursionError("too deep")
 
-    monkeypatch.setattr(scoring, "compile", exhausted, raising=False)
-    assert scoring._compiles("x = 1") is False
-    monkeypatch.setattr(scoring, "compile", lambda *a, **k: (_ for _ in ()).throw(MemoryError()), raising=False)
-    assert scoring._compiles("x = 1") is False
+    monkeypatch.setattr(runner, "compile", exhausted, raising=False)
+    assert runner._compiles("x = 1") is False
+    monkeypatch.setattr(runner, "compile", lambda *a, **k: (_ for _ in ()).throw(MemoryError()), raising=False)
+    assert runner._compiles("x = 1") is False
 
 
 def test_deeply_nested_answer_does_not_break_extraction():
     # Too deep for the parser: must count as "does not parse", not raise in the backend.
     nested = "x = " + "[" * 100_000 + "]" * 100_000
-    assert scoring.extract_code(nested)
+    assert runner.extract_code(nested)
     assert _run(f"```python\n{nested}\n{CORRECT}```").score == 0.0
 
 
@@ -414,7 +424,7 @@ def test_prose_trimming_is_bounded():
     # Many unparsable lines: only _MAX_PROSE_TRIM parse attempts from the end, then give up.
     answer = "def f(:\n" + "nonsense line (\n" * 1000
     started = time.perf_counter()
-    scoring.extract_code(answer)
+    runner.extract_code(answer)
     assert time.perf_counter() - started < 1.0
 
 
@@ -426,7 +436,7 @@ def _read_fed(chunks: list[bytes], until: bytes | None) -> bytes:
     async def go_split():
         # Feed chunk by chunk while the reader runs, so it sees the parts one at a time.
         reader = asyncio.StreamReader()
-        task = asyncio.create_task(scoring._read_tail(reader, 1024, until=until))
+        task = asyncio.create_task(runner._read_tail(reader, 1024, until=until))
         for chunk in chunks:
             reader.feed_data(chunk)
             for _ in range(3):
@@ -441,13 +451,13 @@ def test_read_tail_waits_for_a_result_line_split_over_several_reads():
     marker = b"\nNONCE "
     out = _read_fed([b"junk\nNONCE {\"res", b"ults\": [{\"ok\"", b": true}]}\n", b"after"], marker)
     assert out.endswith(b'NONCE {"results": [{"ok": true}]}\n')
-    assert scoring._parse_result_line(out.decode(), "NONCE") == {"results": [{"ok": True}]}
+    assert runner._parse_result_line(out.decode(), "NONCE") == {"results": [{"ok": True}]}
 
 
 def test_read_tail_reads_to_eof_when_the_line_never_completes():
     out = _read_fed([b"junk\nNONCE {\"res", b"ults\": "], b"\nNONCE ")
     assert out == b'junk\nNONCE {"results": '
-    assert scoring._parse_result_line(out.decode(), "NONCE") is None
+    assert runner._parse_result_line(out.decode(), "NONCE") is None
 
 
 def test_huge_exception_message_does_not_hide_the_result():
@@ -464,81 +474,26 @@ def test_unfenced_code_followed_by_long_prose_is_extracted():
 
 
 # ---------------------------------------------------------------------------
-# Reading the stored result back: which test passed
+# One case per test
 # ---------------------------------------------------------------------------
 
-def _stored(answer: str, tests: list[str]) -> tuple[float, str | None]:
-    """Score and note of an answer, as the evaluator stores them."""
-    outcome = asyncio.run(scoring.run_unit_tests(answer, tests))
-    return scoring.unit_test_score(outcome), None if outcome.passed == outcome.total else outcome.summary
-
-
-def test_cases_of_a_full_pass():
-    cases = scoring.unit_test_cases(["assert 1", "assert 2"], 5.0, None)
-    assert cases == [{"test": "assert 1", "passed": True, "error": None},
-                     {"test": "assert 2", "passed": True, "error": None}]
-
-
 def test_cases_name_exactly_the_failed_tests():
-    # Errors with "; " and brackets, and a failed test that repeats a passed one's start.
-    tests = [
-        "assert f(1) == 1",
-        "assert f(2) == 0, 'a; b (c)'",
-        "assert f(1) == 1 and f(3) == 0",
-        "assert f(4) == 4",
-        "assert f(5) == 0",
+    tests = ["assert f(1) == 1", "assert f(2) == 0, 'a; b (c)'", "assert f(4) == 4"]
+    cases = _run("def f(x):\n    return x\n", tests).tests.cases
+    assert cases == [
+        {"test": tests[0], "passed": True, "error": None},
+        {"test": tests[1], "passed": False, "error": "AssertionError: a; b (c)"},
+        {"test": tests[2], "passed": True, "error": None},
     ]
-    score, note = _stored("def f(x):\n    return x\n", tests)
-    cases = scoring.unit_test_cases(tests, score, note)
-    assert [c["passed"] for c in cases] == [True, False, False, True, False]
-    assert cases[1]["error"] == "AssertionError: a; b (c)"
-    assert cases[2]["error"] == cases[4]["error"] == "AssertionError"
 
 
-def test_cases_with_long_tests_are_matched_despite_clipping():
-    tests = [f"assert f({'1, ' * 150}) == 0", "assert True"]
-    score, note = _stored("def f(*a):\n    return 1\n", tests)
-    assert [c["passed"] for c in scoring.unit_test_cases(tests, score, note)] == [False, True]
+def test_equal_looking_tests_keep_their_own_result():
+    counter = "calls = []\ndef f():\n    calls.append(1)\n    return len(calls)\n"
+    cases = _run(counter, ["assert f() == 1", "assert f() == 1"]).tests.cases
+    assert [c["passed"] for c in cases] == [True, False]
 
 
 def test_cases_of_code_that_does_not_load_all_carry_the_reason():
-    tests = ["assert f() == 1", "assert f() != 2"]
-    score, note = _stored("def f(:\n", tests)
-    cases = scoring.unit_test_cases(tests, score, note)
+    cases = _run("def f(:\n", ["assert f() == 1", "assert f() != 2"]).tests.cases
     assert [c["passed"] for c in cases] == [False, False]
     assert all(c["error"].startswith("code failed to load: SyntaxError") for c in cases)
-
-
-# The second call returns 2: of two equal asserts, the first passes and the second fails.
-COUNTER = "calls = []\ndef f():\n    calls.append(1)\n    return len(calls)\n"
-
-
-@pytest.mark.parametrize("answer, tests", [
-    # Equal tests: the note cannot say which of the two failed.
-    (COUNTER, ["assert f() == 1", "assert f() == 1"]),
-    # Equal once clipped.
-    (COUNTER, [f"assert f() == 1, '{'x' * 300}{end}'" for end in "ab"]),
-    # Equal once whitespace is collapsed.
-    (COUNTER, ["assert f() == 1", "assert f()  == 1"]),
-    # The error of the failed test contains the entry of the passed one.
-    ("def f(x):\n    return x\n", ["assert f(1) == 1", "assert f(2) == 0, 'x; assert f(1) == 1 (y'"]),
-])
-def test_cases_are_not_guessed_when_the_note_is_ambiguous(answer, tests):
-    score, note = _stored(answer, tests)
-    assert score == 2.5  # the first test passed, the second failed
-    assert scoring.unit_test_cases(tests, score, note) is None
-
-
-def test_cases_are_not_guessed_when_entries_are_out_of_test_order():
-    note = "0/2 tests passed; failed: assert b (x); assert a (y)"
-    assert scoring.unit_test_cases(["assert a", "assert b"], 0.0, note) is None
-
-
-@pytest.mark.parametrize("score, note", [
-    (2.5, None),                                              # no note, but not a full pass
-    (2.5, "1/3 tests passed; failed: assert 2 (x)"),          # scored with other tests
-    (2.5, "1/2 tests passed; failed: assert 9 (x)"),          # names an unknown test
-    (2.5, "something else"),
-])
-def test_cases_are_not_guessed_when_the_data_does_not_fit(score, note):
-    assert scoring.unit_test_cases(["assert 1", "assert 2"], score, note) is None

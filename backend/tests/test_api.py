@@ -12,7 +12,7 @@ import main
 MODEL = "groq-qwen/qwen3.8-27b"  # model ids can contain a slash
 
 
-def _task(task_id, category="factual", dataset_method="exact_match"):
+def _task(task_id, category="factual", dataset_method="label_match"):
     return {"id": task_id, "category": category, "prompt": f"prompt {task_id}",
             "reference_answer": "r", "scoring_method": dataset_method}
 
@@ -119,3 +119,11 @@ def test_starting_a_run_requires_a_dataset(client):
 def test_run_plan_requires_a_known_dataset(client):
     assert client.get("/run/plan").status_code == 422
     assert client.get("/run/plan?dataset=nope").status_code == 404
+
+
+def test_excluded_results_route(client):
+    assert client.get("/excluded-results?scope=all").json() == {"task_changed": 0, "judge_changed": 0}
+    db.upsert_tasks([_task("t2", "code")], retire_others=True)  # t1 and h1 are gone
+    assert client.get("/excluded-results?scope=all").json() == {"task_changed": 2, "judge_changed": 0}
+    assert client.get("/excluded-results?dataset=basic").json() == {"task_changed": 1, "judge_changed": 0}
+    assert client.get("/excluded-results?dataset=nope").status_code == 404

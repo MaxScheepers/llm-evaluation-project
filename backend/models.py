@@ -19,6 +19,9 @@ log = logging.getLogger("models")
 class ModelResponse:
     text: str
     latency_ms: float
+    # Why the model stopped, as the provider reports it: "stop", or "length" when the
+    # output limit cut the answer off. None if not reported.
+    finish_reason: str | None = None
 
 
 class BaseModel(ABC):
@@ -54,12 +57,18 @@ class OllamaModel(BaseModel):
             "model": self.ollama_model_name,
             "prompt": prompt,
             "stream": False,
-            "options": dict(GENERATION_CONFIG),
+            "options": {
+                "temperature": GENERATION_CONFIG["temperature"],
+                "seed": GENERATION_CONFIG["seed"],
+                "num_predict": GENERATION_CONFIG["max_output_tokens"],
+            },
         }
         start = time.perf_counter()
         data = await ollama_post("/api/generate", payload, self.base_url)
         latency_ms = (time.perf_counter() - start) * 1000
-        return ModelResponse(text=data.get("response", "").strip(), latency_ms=latency_ms)
+        return ModelResponse(
+            text=data.get("response", "").strip(), latency_ms=latency_ms, finish_reason=data.get("done_reason")
+        )
 
     async def warm_up(self) -> None:
         """Load the model into memory with a one-token request, so the first real call
@@ -94,16 +103,18 @@ class GroqModel(BaseModel):
             messages=[{"role": "user", "content": prompt}],
             temperature=GENERATION_CONFIG["temperature"],
             seed=GENERATION_CONFIG["seed"],
+            # The API's newer name is max_completion_tokens; the pinned SDK only knows this one.
+            max_tokens=GENERATION_CONFIG["max_output_tokens"],
         )
         latency_ms = (time.perf_counter() - start) * 1000
 
         choice = response.choices[0]
+        reason = getattr(choice, "finish_reason", None)
         if choice.message.content is None:
-            reason = getattr(choice, "finish_reason", None)
             raise ValueError(f"Groq returned no text content (finish_reason={reason})")
         text = choice.message.content.strip()
 
-        return ModelResponse(text=text, latency_ms=latency_ms)
+        return ModelResponse(text=text, latency_ms=latency_ms, finish_reason=reason)
 
 
 # ---------------------------------------------------------------------------
