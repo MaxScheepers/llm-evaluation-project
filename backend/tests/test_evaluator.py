@@ -315,7 +315,7 @@ def _run_one(tracker, task):
 
 
 def test_judge_details_are_stored_with_the_result(monkeypatch, tracker, rows):
-    detail = JudgeResult(4.0, 4.0, 5.0, 3.0, "Mostly right.", "judge-m", '{"raw": 1}')
+    detail = JudgeResult(4.0, [], 3.0, "Mostly right.", "judge-m", '{"raw": 1}')
 
     async def fake_score(**kw):
         return ScoredAnswer(4.0, detail)
@@ -324,7 +324,7 @@ def test_judge_details_are_stored_with_the_result(monkeypatch, tracker, rows):
     _run_one(tracker, {**TASK, "scoring_method": "llm_judge"})
     row = rows[0]
     assert row["correctness_score"] == 4.0
-    assert (row["judge_correctness"], row["judge_completeness"], row["judge_clarity"]) == (4.0, 5.0, 3.0)
+    assert row["judge_clarity"] == 3.0
     assert row["judge_reasoning"] == "Mostly right."
     assert row["judge_model"] == "judge-m"
     assert row["judge_raw"] == '{"raw": 1}'
@@ -337,7 +337,7 @@ def test_non_judge_result_has_no_judge_details(monkeypatch, tracker, rows):
     monkeypatch.setattr(evaluator, "score_detailed", fake_score)
     _run_one(tracker, TASK)
     row = rows[0]
-    assert row["judge_correctness"] is None and row["judge_model"] is None and row["judge_raw"] is None
+    assert row["judge_clarity"] is None and row["judge_model"] is None and row["judge_raw"] is None
 
 
 def test_judge_error_stores_raw_output_and_judge_model(monkeypatch, tracker, rows):

@@ -70,7 +70,6 @@ export default function LeaderboardTable({
               <th className="px-4 py-3 text-left" title={RANK_NOTE}>#</th>
               <th className="px-4 py-3 text-left">Model</th>
               <th className="px-4 py-3 text-left">Type</th>
-              <th className="px-4 py-3 text-right">Correctness</th>
               <th className="px-4 py-3 text-right">Latency (ms)</th>
               <th className="px-4 py-3 text-right" title="Std of the score across repetitions (needs 3+). A determinism check, not part of the overall score.">Consistency σ</th>
               <th className="px-4 py-3 text-right" title="Valid results / all results. Only valid results enter the statistics.">Valid</th>
@@ -81,7 +80,7 @@ export default function LeaderboardTable({
           <tbody>
             {data.length === 0 && (
               <tr>
-                <td colSpan={allrounder ? 9 : 8} className="px-4 py-8 text-center text-gray-500">
+                <td colSpan={allrounder ? 8 : 7} className="px-4 py-8 text-center text-gray-500">
                   {emptyMessage}
                 </td>
               </tr>
@@ -120,7 +119,6 @@ export default function LeaderboardTable({
                     {row.type}
                   </span>
                 </td>
-                <td className="px-4 py-3 text-right">{fmt(row.correctness)}</td>
                 <td className="px-4 py-3 text-right">{fmt(row.latency_ms, 0)}</td>
                 <td className="px-4 py-3 text-right">
                   {fmt(row.consistency_std)}

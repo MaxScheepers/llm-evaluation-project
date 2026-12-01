@@ -1,49 +1,47 @@
 """
 Tests for scoring.py.
 
-No real embedding model and no network calls:
-  - sentence-transformers is replaced by a fake embedder with fixed vectors.
-  - The Ollama judge call is replaced by a fake that returns canned responses.
+No network calls: the Ollama judge call is replaced by a fake that returns canned responses.
 """
 
 import asyncio
-import threading
+import hashlib
+import json
 
-import numpy as np
 import pytest
 
 import scoring
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-class FakeEmbedder:
-    """Returns fixed vectors for known texts."""
-
-    def __init__(self, table: dict[str, list[float]]):
-        self.table = table
-
-    def encode(self, texts):
-        return np.array([self.table[t] for t in texts], dtype=float)
+RUBRIC = {"must": ["MUST_A", "MUST_B"], "must_not": ["NOT_C"]}
 
 
-def _patch_judge(monkeypatch, content=None, error=None):
-    """Patch scoring._ollama_judge_call. Returns the list that records prompts."""
-    calls: list[str] = []
+def _reply(applies=None, clarity=5):
+    """The judge's JSON for RUBRIC; by default every "must" applies and no "must_not" does."""
+    verdicts = {"MUST_A": True, "MUST_B": True, "NOT_C": False, **(applies or {})}
+    entries = {f"s{n}": {"evidence": f"about {name}", "applies": value}
+               for n, (name, value) in enumerate(verdicts.items(), 1)}
+    return json.dumps({**entries, "clarity": clarity})
 
-    async def fake(prompt):
-        calls.append(prompt)
+
+def _patch_judge(monkeypatch, applies=None, clarity=5, content=None, error=None):
+    """
+    Patch scoring._ollama_judge_call; `content` replaces the reply built by _reply.
+    Returns the list that records (prompt, schema).
+    """
+    calls: list[tuple[str, dict]] = []
+
+    async def fake(prompt, schema):
+        calls.append((prompt, schema))
         if error is not None:
             raise error
-        return content
+        return content if content is not None else _reply(applies, clarity)
 
     monkeypatch.setattr(scoring, "_ollama_judge_call", fake)
     return calls
 
 
-def _judge(question="q", reference="r", answer="a") -> float:
-    return asyncio.run(scoring.llm_judge(question, reference, answer))
+def _judge(question="q", answer="a", rubric=RUBRIC):
+    return asyncio.run(scoring.judge(question, rubric, answer))
 
 
 # ---------------------------------------------------------------------------
@@ -100,214 +98,156 @@ def test_exact_match_keeps_umlauts():
 
 
 # ---------------------------------------------------------------------------
-# _cosine_similarity
+# final_answer
 # ---------------------------------------------------------------------------
 
-def test_cosine_zero_vector_returns_zero():
-    assert scoring._cosine_similarity(np.zeros(3), np.array([1.0, 2.0, 3.0])) == 0.0
+@pytest.mark.parametrize("reference, reply", [
+    ("Canberra", "The capital is Canberra.\nAnswer: Canberra"),
+    ("Canberra", "Answer: canberra."),
+    ("8|eight", "**Answer:** 8"),
+    ("8|eight", "**Answer: eight**\n\n"),
+    ("299792458", "Answer: 299,792,458"),
+    ("299792458", "Answer: 299 792 458.0"),
+    ("4|4.00", "Answer: $4.00"),
+    ("Pacific", "Final answer: the Pacific"),
+    ("Mt Everest", "Answer: Mt. Everest"),
+    ("11 AM", "Answer: 11 a.m."),
+    ("5/8", "Answer: 5/8"),
+    ("5", "```\nAnswer: 5\n```"),
+])
+def test_final_answer_accepts(reference, reply):
+    result = scoring.final_answer(reference, reply)
+    assert result.score == 5.0 and result.note is None
 
 
-def test_cosine_identical_vectors_return_one():
-    v = np.array([1.0, 2.0, 3.0])
-    assert scoring._cosine_similarity(v, v) == pytest.approx(1.0)
+@pytest.mark.parametrize("reference, reply", [
+    ("5", "Answer: -5"),
+    ("-5", "Answer: 5"),
+    ("314", "Answer: 3.14"),
+    ("35", "Answer: 3.5"),
+    ("Canberra", "Answer: Sydney, not Canberra"),
+    ("60", "Answer: 60 km/h"),
+    ("1945", "Answer: 19450"),
+])
+def test_final_answer_rejects_a_different_value(reference, reply):
+    result = scoring.final_answer(reference, reply)
+    assert result.score == 0.0 and "does not match" in result.note
 
 
-def test_cosine_opposite_vectors_return_minus_one():
-    v = np.array([1.0, 0.0])
-    assert scoring._cosine_similarity(v, -v) == pytest.approx(-1.0)
-
-
-# ---------------------------------------------------------------------------
-# embedding_similarity (fake embedder, no model download)
-# ---------------------------------------------------------------------------
-
-def test_embedding_identical_text_scores_five(monkeypatch):
-    monkeypatch.setattr(scoring, "_get_embedder", lambda: FakeEmbedder({"x": [1.0, 0.0]}))
-    assert scoring.embedding_similarity("x", "x") == pytest.approx(5.0)
-
-
-def test_embedding_identical_scores_higher_than_unrelated(monkeypatch):
-    table = {"cat": [1.0, 0.0], "feline": [0.9, 0.1], "car": [0.0, 1.0]}
-    monkeypatch.setattr(scoring, "_get_embedder", lambda: FakeEmbedder(table))
-    same = scoring.embedding_similarity("cat", "cat")
-    unrelated = scoring.embedding_similarity("cat", "car")
-    assert 0.0 <= unrelated <= 5.0
-    assert same > unrelated
-
-
-def test_embedding_negative_similarity_clamped_to_zero(monkeypatch):
-    monkeypatch.setattr(scoring, "_get_embedder", lambda: FakeEmbedder({"a": [1.0, 0.0], "b": [-1.0, 0.0]}))
-    assert scoring.embedding_similarity("a", "b") == 0.0
-
-
-def test_embedding_at_or_below_the_floor_scores_zero(monkeypatch):
-    # cosine 0.3 = EMBED_FLOOR: an off-topic answer gets no points
-    table = {"a": [1.0, 0.0], "b": [0.3, (1 - 0.3**2) ** 0.5]}
-    monkeypatch.setattr(scoring, "_get_embedder", lambda: FakeEmbedder(table))
-    assert scoring.embedding_similarity("a", "b") == pytest.approx(0.0, abs=1e-3)
-
-
-def test_embedding_rescales_from_the_floor_to_one(monkeypatch):
-    # cosine 0.65 is halfway between the floor 0.3 and 1.0 -> 2.5
-    table = {"a": [1.0, 0.0], "b": [0.65, (1 - 0.65**2) ** 0.5]}
-    monkeypatch.setattr(scoring, "_get_embedder", lambda: FakeEmbedder(table))
-    assert scoring.embedding_similarity("a", "b") == pytest.approx(2.5, abs=1e-3)
-
-
-def test_embedding_empty_strings_do_not_raise(monkeypatch):
-    monkeypatch.setattr(scoring, "_get_embedder", lambda: FakeEmbedder({"": [1.0, 0.0], "x": [1.0, 0.0]}))
-    result = scoring.embedding_similarity("", "x")
-    assert 0.0 <= result <= 5.0
+@pytest.mark.parametrize("reply", [
+    "Canberra",                                        # no answer line
+    "Answer: Canberra\nOn second thought, Sydney.",    # not the last line
+    "Answer:",                                         # no value
+    "",
+])
+def test_final_answer_needs_the_answer_line_at_the_end(reply):
+    result = scoring.final_answer("Canberra", reply)
+    assert result.score == 0.0 and "no 'Answer: <value>' line" in result.note
 
 
 # ---------------------------------------------------------------------------
-# llm_judge: failure paths (no fallback, JudgeError instead)
+# judge_score
 # ---------------------------------------------------------------------------
 
-def test_judge_invalid_json_raises_judge_error(monkeypatch):
-    _patch_judge(monkeypatch, content="this is not json")
-    with pytest.raises(scoring.JudgeError):
-        _judge()
+def _verdicts(must=(), must_not=()):
+    """Verdicts from pass flags: True means the item is passed."""
+    return [scoring.CriterionVerdict("must", "m", ok, "") for ok in must] + [
+        scoring.CriterionVerdict("must_not", "n", not ok, "") for ok in must_not
+    ]
 
 
-def test_judge_text_around_json_raises_judge_error(monkeypatch):
-    _patch_judge(monkeypatch, content='Here is the JSON: {"correctness": 4, "completeness": 4, "clarity": 4}')
-    with pytest.raises(scoring.JudgeError):
-        _judge()
+def test_score_is_85_percent_content_and_15_percent_clarity():
+    # 2 of 4 -> content 2.5; clarity 3 -> 2.5 points
+    assert scoring.judge_score(_verdicts(must=[True, True, False, False]), 3) == 2.5
+    # all fulfilled, worst clarity -> 0.85 * 5
+    assert scoring.judge_score(_verdicts(must=[True], must_not=[True]), 1) == 4.25
+    assert scoring.judge_score(_verdicts(must=[True], must_not=[True]), 5) == 5.0
 
 
-def test_judge_client_exception_raises_judge_error(monkeypatch):
-    _patch_judge(monkeypatch, error=ConnectionError("network down"))
-    with pytest.raises(scoring.JudgeError):
-        _judge()
+def test_score_is_zero_for_any_violated_must_not():
+    assert scoring.judge_score(_verdicts(must=[True, True], must_not=[True, False]), 5) == 0.0
 
 
-def test_judge_failure_does_not_call_embedding(monkeypatch):
-    def boom(ref, ans):
-        raise AssertionError("embedding must not be used as a fallback")
+def test_score_is_zero_when_no_must_item_is_fulfilled():
+    assert scoring.judge_score(_verdicts(must=[False, False], must_not=[True]), 5) == 0.0
 
-    monkeypatch.setattr(scoring, "embedding_similarity", boom)
-    _patch_judge(monkeypatch, error=TimeoutError("slow"))
-    with pytest.raises(scoring.JudgeError):
-        _judge()
+
+def test_score_needs_a_must_item():
+    with pytest.raises(ValueError):
+        scoring.judge_score(_verdicts(must_not=[True]), 5)
 
 
 # ---------------------------------------------------------------------------
-# llm_judge: parsing and scoring
+# judge
 # ---------------------------------------------------------------------------
 
-# Weighted 0.6 / 0.25 / 0.15, then rescaled from 1–5 to 0–5:
-# (4, 5, 3) -> 2.4 + 1.25 + 0.45 = 4.1 -> (4.1 - 1) / 4 * 5 = 3.875
-
-def test_judge_weights_and_rescales_the_criteria(monkeypatch):
-    _patch_judge(monkeypatch, content='{"correctness": 4, "completeness": 5, "clarity": 3}')
-    assert _judge() == 3.875
-
-
-def test_judge_perfect_answer_is_five_and_worst_is_zero(monkeypatch):
-    _patch_judge(monkeypatch, content='{"correctness": 5, "completeness": 5, "clarity": 5}')
-    assert _judge() == 5.0
-    _patch_judge(monkeypatch, content='{"correctness": 1, "completeness": 1, "clarity": 1}')
-    assert _judge() == 0.0
+def test_judge_sends_the_whole_checklist_in_one_call(monkeypatch):
+    calls = _patch_judge(monkeypatch)
+    result = _judge(question="QUESTION_X", answer="ANSWER_Z")
+    assert len(calls) == 1
+    prompt, schema = calls[0]
+    assert "QUESTION_X" in prompt and "ANSWER_Z" in prompt
+    assert "s1: MUST_A\ns2: MUST_B\ns3: NOT_C" in prompt
+    assert schema["required"] == ["s1", "s2", "s3", "clarity"]
+    assert result.score == 5.0 and result.reasoning is None
+    assert result.model == scoring.JUDGE_MODEL
 
 
-def test_judge_low_correctness_caps_the_score(monkeypatch):
-    # A rule violation caps correctness at 2. Perfect form must not lift the score above it:
-    # weighted would be 3.2, the gate caps it at 2 -> (2 - 1) / 4 * 5 = 1.25
-    _patch_judge(monkeypatch, content='{"correctness": 2, "completeness": 5, "clarity": 5}')
-    assert _judge() == 1.25
+def test_judge_reports_failed_items(monkeypatch):
+    _patch_judge(monkeypatch, applies={"MUST_B": False}, clarity=5)
+    result = _judge()
+    # content 2.5, clarity 5 points: 0.85 * 2.5 + 0.15 * 5
+    assert result.score == 2.875
+    assert result.reasoning == "Missing: MUST_B"
 
 
-def test_judge_gate_does_not_apply_above_two(monkeypatch):
-    # (3, 5, 5) -> 1.8 + 1.25 + 0.75 = 3.8 -> 3.5
-    _patch_judge(monkeypatch, content='{"correctness": 3, "completeness": 5, "clarity": 5}')
-    assert _judge() == 3.5
+def test_judge_violation_scores_zero(monkeypatch):
+    _patch_judge(monkeypatch, applies={"NOT_C": True})
+    result = _judge()
+    assert result.score == 0.0
+    assert result.reasoning == "Violation: NOT_C"
 
 
-def test_judge_parses_json_in_code_fences(monkeypatch):
-    _patch_judge(monkeypatch, content='```json\n{"correctness": 4, "completeness": 5, "clarity": 3}\n```')
-    assert _judge() == 3.875
+def test_judge_raw_holds_the_verdicts(monkeypatch):
+    _patch_judge(monkeypatch, applies={"NOT_C": True})
+    checks = scoring.judge_checks(_judge().raw)
+    assert [(c["kind"], c["criterion"], c["passed"]) for c in checks] == [
+        ("must", "MUST_A", True), ("must", "MUST_B", True), ("must_not", "NOT_C", False),
+    ]
+    assert checks[0]["evidence"] == "about MUST_A"
+
+
+@pytest.mark.parametrize("raw", [None, "", "not json", '{"correctness": 4}', "[1]"])
+def test_judge_checks_of_other_results_is_none(raw):
+    assert scoring.judge_checks(raw) is None
+
+
+def test_judge_clarity_is_clamped(monkeypatch):
+    _patch_judge(monkeypatch, clarity=99)
+    assert _judge().clarity == 5.0
+
+
+def _without_s3() -> str:
+    data = json.loads(_reply())
+    del data["s3"]
+    return json.dumps(data)
 
 
 @pytest.mark.parametrize("content", [
-    '{"correctness": 4, "completeness": 5}',                         # missing
-    '{"correctness": 4, "completeness": 5, "clarity": null}',        # null
-    '{"correctness": 4, "completeness": 5, "clarity": "good"}',      # not a number
-    '{"correctness": 4, "completeness": 5, "clarity": true}',        # bool
+    "this is not json",
+    "[true]",
+    _without_s3(),                                          # one verdict missing
+    _reply(applies={"NOT_C": "yes"}),                       # not a boolean
+    _reply(clarity=None),
+    _reply(clarity="good"),
+    _reply(clarity=True),
 ])
-def test_judge_missing_or_invalid_criterion_is_a_judge_error(monkeypatch, content):
+def test_judge_unusable_output_is_a_judge_error(monkeypatch, content):
     # No made-up default: an invented score would end up in the statistics.
     _patch_judge(monkeypatch, content=content)
-    with pytest.raises(scoring.JudgeError) as exc:
-        _judge()
-    assert exc.value.raw == content
-
-
-def test_judge_string_values_are_converted(monkeypatch):
-    _patch_judge(monkeypatch, content='{"correctness": "4", "completeness": "5", "clarity": "3"}')
-    assert _judge() == 3.875
-
-
-def test_judge_rounds_to_three_decimals(monkeypatch):
-    # (4, 4, 5) -> 2.4 + 1.0 + 0.75 = 4.15 -> 3.9375 -> 3.938 (or 3.937 by float rounding)
-    _patch_judge(monkeypatch, content='{"correctness": 4, "completeness": 4, "clarity": 5}')
-    result = _judge()
-    assert result == round(result, 3)
-    assert result == pytest.approx(3.9375, abs=1e-3)
-
-
-def test_judge_braces_inside_reasoning_are_fine(monkeypatch):
-    _patch_judge(monkeypatch, content='{"correctness": 4, "completeness": 4, "clarity": 4, "reasoning": "score {high}"}')
-    assert _judge() == 3.75
-
-
-def test_judge_clamps_out_of_range_scores(monkeypatch):
-    # 6 -> 5, 0 -> 1, 5 stays: 3.0 + 0.25 + 0.75 = 4.0 -> 3.75
-    _patch_judge(monkeypatch, content='{"correctness": 6, "completeness": 0, "clarity": 5}')
-    assert _judge() == 3.75
-
-
-def test_judge_result_always_within_zero_to_five(monkeypatch):
-    _patch_judge(monkeypatch, content='{"correctness": 99, "completeness": -40, "clarity": 1000}')
-    result = _judge()
-    assert 0.0 <= result <= 5.0
-
-
-def test_judge_prompt_contains_question_reference_and_answer(monkeypatch):
-    calls = _patch_judge(monkeypatch, content='{"correctness": 4, "completeness": 4, "clarity": 4}')
-    _judge(question="QUESTION_X", reference="REFERENCE_Y", answer="ANSWER_Z")
-    prompt = calls[0]
-    assert "QUESTION_X" in prompt
-    assert "REFERENCE_Y" in prompt
-    assert "ANSWER_Z" in prompt
-    assert "{question}" not in prompt and "{reference}" not in prompt
-
-
-def _judge_detail(**kw):
-    return asyncio.run(scoring.judge(kw.get("question", "q"), kw.get("reference", "r"), kw.get("answer", "a")))
-
-
-def test_judge_returns_criteria_reasoning_model_and_raw(monkeypatch):
-    content = '{"correctness": 4, "completeness": 5, "clarity": 3, "reasoning": " Fine answer. "}'
-    _patch_judge(monkeypatch, content=content)
-    result = _judge_detail()
-    assert (result.correctness, result.completeness, result.clarity) == (4.0, 5.0, 3.0)
-    assert result.score == 3.875
-    assert result.reasoning == "Fine answer."
-    assert result.model == scoring.JUDGE_MODEL
-    assert result.raw == content
-
-
-def test_judge_missing_reasoning_is_none(monkeypatch):
-    _patch_judge(monkeypatch, content='{"correctness": 4, "completeness": 4, "clarity": 4}')
-    assert _judge_detail().reasoning is None
-
-
-def test_judge_error_keeps_the_raw_output(monkeypatch):
-    _patch_judge(monkeypatch, content="this is not json")
     with pytest.raises(scoring.JudgeError) as info:
         _judge()
-    assert info.value.raw == "this is not json"
+    assert info.value.raw == content
 
 
 def test_judge_error_without_a_response_has_no_raw(monkeypatch):
@@ -317,11 +257,30 @@ def test_judge_error_without_a_response_has_no_raw(monkeypatch):
     assert info.value.raw is None
 
 
-def test_judge_prompt_file_loads():
-    assert scoring._JUDGE_PROMPT_PATH.exists()
-    formatted = scoring._JUDGE_PROMPT.format(question="q", reference="r", model_answer="m")
-    assert '{"correctness"' in formatted
+def test_judge_prompt_formats_without_leftover_placeholders():
+    formatted = scoring._JUDGE_PROMPT.format(question="q", model_answer="m", statements="s1: c")
+    assert '{"s1"' in formatted and "{statements}" not in formatted
 
+
+def test_judge_prompt_hash_follows_the_prompt_text():
+    expected = hashlib.sha256(scoring._JUDGE_PROMPT.encode("utf-8")).hexdigest()[:16]
+    assert scoring.JUDGE_PROMPT_HASH == expected
+
+
+def test_judge_call_asks_for_the_schema_with_a_fixed_seed(monkeypatch):
+    sent = {}
+
+    async def fake_post(path, payload):
+        sent.update(payload)
+        return {"message": {"content": "x"}}
+
+    monkeypatch.setattr(scoring, "ollama_post", fake_post)
+    schema = scoring._verdict_schema(2)
+    asyncio.run(scoring._ollama_judge_call("p", schema))
+    assert sent["format"] == schema
+    assert sent["options"] == {"temperature": 0.0, "seed": scoring.JUDGE_SEED, "num_ctx": scoring.JUDGE_NUM_CTX}
+    # evidence first: the judge writes it down before it decides
+    assert list(schema["properties"]["s2"]["properties"]) == ["evidence", "applies"]
 
 
 # ---------------------------------------------------------------------------
@@ -332,43 +291,28 @@ def test_score_routes_exact_match():
     assert asyncio.run(scoring.score("exact_match", "q", "Paris", "paris")) == 5.0
 
 
-def test_score_routes_embedding_similarity(monkeypatch):
-    monkeypatch.setattr(scoring, "_get_embedder", lambda: FakeEmbedder({"x": [1.0, 0.0]}))
-    assert asyncio.run(scoring.score("embedding_similarity", "q", "x", "x")) == pytest.approx(5.0)
-
-
-def test_embedding_scoring_runs_off_the_event_loop_thread(monkeypatch):
-    seen = {}
-
-    class ThreadRecordingEmbedder(FakeEmbedder):
-        def encode(self, texts):
-            seen["thread"] = threading.current_thread()
-            return super().encode(texts)
-
-    monkeypatch.setattr(scoring, "_get_embedder", lambda: ThreadRecordingEmbedder({"x": [1.0, 0.0]}))
-    asyncio.run(scoring.score("embedding_similarity", "q", "x", "x"))
-    assert seen["thread"] is not threading.main_thread()
-
-
-def test_score_routes_llm_judge(monkeypatch):
-    async def fake_judge(question, reference, answer):
-        return scoring.JudgeResult(3.5, 4.0, 3.0, 3.5, "ok", "m", "{}")
-
-    monkeypatch.setattr(scoring, "judge", fake_judge)
-    assert asyncio.run(scoring.score("llm_judge", "q", "r", "a")) == 3.5
+def test_score_routes_final_answer():
+    assert asyncio.run(scoring.score("final_answer", "q", "Paris", "Answer: Paris")) == 5.0
 
 
 def test_score_detailed_carries_judge_details_only_for_llm_judge(monkeypatch):
-    detail = scoring.JudgeResult(3.5, 4.0, 3.0, 3.5, "ok", "m", "{}")
+    detail = scoring.JudgeResult(3.5, [], 4.0, None, "m", "{}")
 
-    async def fake_judge(question, reference, answer):
+    async def fake_judge(question, rubric, answer):
+        assert rubric == RUBRIC
         return detail
 
     monkeypatch.setattr(scoring, "judge", fake_judge)
-    judged = asyncio.run(scoring.score_detailed("llm_judge", "q", "r", "a"))
+    judged = asyncio.run(scoring.score_detailed("llm_judge", "q", "r", "a", rubric=RUBRIC))
     assert judged.score == 3.5 and judged.judge is detail
     plain = asyncio.run(scoring.score_detailed("exact_match", "q", "Paris", "paris"))
     assert plain.score == 5.0 and plain.judge is None
+
+
+@pytest.mark.parametrize("rubric", [None, {"must": [], "must_not": ["x"]}])
+def test_score_llm_judge_needs_a_checklist(rubric):
+    with pytest.raises(ValueError):
+        asyncio.run(scoring.score("llm_judge", "q", "r", "a", rubric=rubric))
 
 
 def test_score_routes_label_match():
@@ -401,46 +345,15 @@ def test_label_match_accepts_alternatives():
 
 def test_every_scoring_method_is_dispatched():
     for method in scoring.SCORING_METHODS:
-        if method in ("llm_judge", "embedding_similarity"):
-            continue  # need the judge / the embedder, covered above
+        if method == "llm_judge":  # needs the judge, covered above
+            continue
         if method == "unit_tests":  # covered in depth in test_unit_tests.py
             assert asyncio.run(scoring.score(method, "q", "x", "x = 1", ["assert x == 1"])) == 5.0
             continue
-        assert asyncio.run(scoring.score(method, "q", "x", "x")) == 5.0
+        answer = "Answer: x" if method == "final_answer" else "x"
+        assert asyncio.run(scoring.score(method, "q", "x", answer)) == 5.0
 
 
 def test_score_unknown_method_raises():
     with pytest.raises(ValueError):
         asyncio.run(scoring.score("does_not_exist", "q", "r", "a"))
-
-
-def test_judge_prompt_hash_follows_the_prompt_text():
-    import hashlib
-    assert len(scoring.JUDGE_PROMPT_HASH) == 16
-    expected = hashlib.sha256(scoring._JUDGE_PROMPT.encode("utf-8")).hexdigest()[:16]
-    assert scoring.JUDGE_PROMPT_HASH == expected
-
-
-def _judge_rule(marker: str) -> str:
-    """The one rule (a "- " line) of the judge prompt that contains `marker`, in lower case."""
-    rules = [line.lower() for line in scoring._JUDGE_PROMPT.splitlines() if line.startswith("- ")]
-    matches = [rule for rule in rules if marker in rule]
-    assert len(matches) == 1, f"expected one rule with {marker!r}, found {len(matches)}"
-    return matches[0]
-
-
-# Each rule is checked on its own: the summary rule also caps correctness at 2, so a search
-# in the whole prompt would still pass without the rule about forbidden behaviour.
-def test_judge_prompt_caps_correctness_for_forbidden_behaviour():
-    assert "caps correctness at 2" in _judge_rule("must not do")
-
-
-def test_judge_prompt_has_a_faithfulness_rule_for_summaries():
-    rule = _judge_rule("judge faithfulness")
-    assert "summar" in rule and "source text" in rule
-    assert "negation" in rule and "caps correctness at 2" in rule
-
-
-def test_scoring_version_counts_summaries_moving_to_the_judge():
-    assert scoring.SCORING_VERSION >= 4
-    assert "embedding_similarity" in scoring.SCORING_METHODS  # kept for custom datasets

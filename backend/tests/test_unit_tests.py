@@ -327,9 +327,9 @@ def test_evaluator_passes_tests_and_stores_the_summary_as_ok(monkeypatch):
 
 
 def test_full_pass_stores_no_note():
-    assert evaluator._test_note(ScoredAnswer(5.0, tests=UnitTestOutcome(4, 4, "4/4 tests passed"))) is None
-    assert evaluator._test_note(ScoredAnswer(0.0)) is None
-    assert evaluator._test_note(ScoredAnswer(2.5, tests=UnitTestOutcome(2, 4, "2/4 tests passed"))) == "2/4 tests passed"
+    assert evaluator._score_note(ScoredAnswer(5.0, tests=UnitTestOutcome(4, 4, "4/4 tests passed"))) is None
+    assert evaluator._score_note(ScoredAnswer(0.0)) is None
+    assert evaluator._score_note(ScoredAnswer(2.5, tests=UnitTestOutcome(2, 4, "2/4 tests passed"))) == "2/4 tests passed"
 
 
 # ---------------------------------------------------------------------------

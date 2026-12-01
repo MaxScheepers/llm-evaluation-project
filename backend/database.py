@@ -10,7 +10,7 @@ import sqlite3
 from typing import Any
 
 from config import DB_PATH
-from scoring import SCORING_VERSION, unit_test_cases
+from scoring import SCORING_VERSION, judge_checks, unit_test_cases
 
 # Dataset that tasks and runs belong to when none is given.
 DEFAULT_DATASET = "basic"
@@ -43,7 +43,8 @@ def init_db() -> None:
                 reference_answer TEXT NOT NULL,
                 scoring_method   TEXT NOT NULL,  -- see scoring.SCORING_METHODS
                 dataset          TEXT NOT NULL DEFAULT 'basic',
-                tests            TEXT            -- unit_tests only: JSON list of asserts; else NULL
+                tests            TEXT,           -- unit_tests only: JSON list of asserts; else NULL
+                rubric           TEXT            -- llm_judge only: JSON {"must", "must_not"}; else NULL
             );
 
             CREATE TABLE IF NOT EXISTS runs (
@@ -86,6 +87,9 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_results_run    ON results(run_id);
             CREATE INDEX IF NOT EXISTS idx_results_status ON results(status);
         """)
+        # Added with scoring version 5; databases created before lack the column.
+        if "rubric" not in {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}:
+            conn.execute("ALTER TABLE tasks ADD COLUMN rubric TEXT")
 
 
 # ---------------------------------------------------------------------------
@@ -122,38 +126,58 @@ def _task_tests(task: dict[str, Any]) -> list[str] | None:
     return tests or None
 
 
+def task_rubric(task: dict[str, Any]) -> dict[str, list[str]] | None:
+    """The checklist of an llm_judge task. Dataset files hold it as "must" and "must_not",
+    the database as JSON text in "rubric"."""
+    rubric = task.get("rubric")
+    if isinstance(rubric, str):
+        return json.loads(rubric)
+    if rubric is None and task.get("must"):
+        return {"must": task["must"], "must_not": task.get("must_not", [])}
+    return rubric
+
+
 def upsert_tasks(tasks: list[dict[str, Any]]) -> None:
     rows = []
     for t in tasks:
         tests = _task_tests(t)
-        rows.append({"dataset": DEFAULT_DATASET, **t, "tests": json.dumps(tests) if tests else None})
+        rubric = task_rubric(t)
+        rows.append({
+            "dataset": DEFAULT_DATASET, **t,
+            "tests": json.dumps(tests) if tests else None,
+            "rubric": json.dumps(rubric, ensure_ascii=False) if rubric else None,
+        })
     with get_connection() as conn:
         conn.executemany(
-            """INSERT OR REPLACE INTO tasks (id, category, prompt, reference_answer, scoring_method, dataset, tests)
-               VALUES (:id, :category, :prompt, :reference_answer, :scoring_method, :dataset, :tests)""",
+            """INSERT OR REPLACE INTO tasks
+                   (id, category, prompt, reference_answer, scoring_method, dataset, tests, rubric)
+               VALUES (:id, :category, :prompt, :reference_answer, :scoring_method, :dataset, :tests, :rubric)""",
             rows,
         )
 
 
 def task_hash(task: dict[str, Any]) -> str:
     """
-    Fingerprint of what defines a task: prompt, reference answer, scoring method and, for
-    unit_tests, the tests. A result stores it, so a later change to the task can be detected.
-    Tasks without tests hash as before the tests existed, so their old results stay valid.
+    Fingerprint of what defines a task: prompt, reference answer, scoring method and, where
+    present, the unit tests or the judge checklist. A result stores it, so a later change to
+    the task can be detected. Tasks without them hash as before the tests existed, so their old results stay valid.
     """
     parts: list[Any] = [task["prompt"], task["reference_answer"], task["scoring_method"]]
     tests = _task_tests(task)
     if tests:
         parts.append(tests)
+    rubric = task_rubric(task)
+    if rubric:
+        parts.append(rubric)
     payload = json.dumps(parts, ensure_ascii=False)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def get_all_tasks() -> list[dict[str, Any]]:
-    """All tasks, with `tests` decoded to a list (None for tasks without tests)."""
+    """All tasks, with `tests` and `rubric` decoded (None for tasks without them)."""
     with get_connection() as conn:
         rows = conn.execute("SELECT * FROM tasks ORDER BY category, id").fetchall()
-    return [{**dict(r), "tests": _task_tests(dict(r))} for r in rows]
+    return [{**dict(r), "tests": _task_tests(dict(r)), "rubric": task_rubric(dict(r))} for r in rows]
 
 
 # ---------------------------------------------------------------------------
@@ -257,13 +281,15 @@ COMPARABLE_RUN = "status = 'completed' AND COALESCE(scoring_version, 1) = :scori
 
 def with_task_changed(row: sqlite3.Row) -> dict[str, Any]:
     """Result row as a dict, plus task_changed (the task was edited after the result was
-    made; results without a stored hash count as unchanged) and unit_tests."""
+    made; results without a stored hash count as unchanged), unit_tests and judge_checks."""
     result = dict(row)
     stored = result["task_hash"]
     result["task_changed"] = stored is not None and stored != task_hash(result)
     result["unit_tests"] = _unit_test_results(result)
+    result["judge_checks"] = judge_checks(result["judge_raw"])
     del result["scoring_method"]
     del result["tests"]  # only needed above; the tasks page shows them
+    del result["rubric"]
     return result
 
 
@@ -353,7 +379,7 @@ def get_run_results(run_id: int) -> list[dict[str, Any]]:
     with get_connection() as conn:
         rows = conn.execute(
             """SELECT r.id, r.model_id, m.name AS model_name, m.type AS model_type,
-                      r.task_id, t.category, t.prompt, t.reference_answer, t.scoring_method, t.tests,
+                      r.task_id, t.category, t.prompt, t.reference_answer, t.scoring_method, t.tests, t.rubric,
                       r.run_index, r.model_answer, r.correctness_score, r.latency_ms,
                       r.status, r.error_message,
                       r.judge_correctness, r.judge_completeness, r.judge_clarity,

@@ -38,7 +38,7 @@ export default function ResultCard({ r, showPrompt = true }: { r: ResultLike; sh
           <pre className={TEXT_BLOCK}>{r.prompt}</pre>
         </Block>
       )}
-      <Block label="Reference">
+      <Block label={r.judge_checks ? "Reference (not shown to the judge, which uses the checklist)" : "Reference"}>
         <pre className={TEXT_BLOCK}>{r.reference_answer}</pre>
       </Block>
       <Block label="Model answer">
@@ -87,11 +87,29 @@ export default function ResultCard({ r, showPrompt = true }: { r: ResultLike; sh
         <Block label={`Judge${r.judge_model ? ` (${r.judge_model})` : ""}`}>
           <div className="space-y-2">
             <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-gray-400">
-              <span>Correctness: {fmt(r.judge_correctness, 0)}</span>
-              <span>Completeness: {fmt(r.judge_completeness, 0)}</span>
-              <span>Clarity: {fmt(r.judge_clarity, 0)}</span>
+              {r.judge_correctness !== null && <span>Correctness: {fmt(r.judge_correctness, 0)}</span>}
+              {r.judge_completeness !== null && <span>Completeness: {fmt(r.judge_completeness, 0)}</span>}
+              <span>Clarity (1–5): {fmt(r.judge_clarity, 0)}</span>
             </div>
-            {r.judge_reasoning && <pre className={TEXT_BLOCK}>{r.judge_reasoning}</pre>}
+            {r.judge_checks && (
+              <ul className={`${TEXT_BLOCK} space-y-2`}>
+                {r.judge_checks.map((c, i) => (
+                  <li key={i} className="flex gap-2">
+                    <span className={c.passed ? "text-emerald-400" : "text-red-400"} aria-hidden="true">
+                      {c.passed ? "✓" : "✗"}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="sr-only">{c.passed ? "Passed: " : "Failed: "}</span>
+                      <span className="text-gray-500">{c.kind === "must" ? "Must: " : "Must not: "}</span>
+                      {c.criterion}
+                      {c.evidence && <span className="block text-gray-500">Judge: {c.evidence}</span>}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {/* For checklist results the list above already names the failed items. */}
+            {r.judge_reasoning && !r.judge_checks && <pre className={TEXT_BLOCK}>{r.judge_reasoning}</pre>}
             {r.judge_raw && (
               <details>
                 <summary className="cursor-pointer text-xs text-gray-500">Raw judge output</summary>

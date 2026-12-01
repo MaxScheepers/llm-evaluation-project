@@ -271,7 +271,7 @@ def get_model_detail(model_id: str, scope: Scope = "all", dataset: str | None = 
                        r.status, r.error_message,
                        r.judge_correctness, r.judge_completeness, r.judge_clarity,
                        r.judge_reasoning, r.judge_model, r.judge_raw,
-                       r.task_hash, t.scoring_method, t.tests
+                       r.task_hash, t.scoring_method, t.tests, t.rubric
                 FROM results r JOIN tasks t ON t.id = r.task_id
                 WHERE r.model_id = :model_id {scope_sql}
                 ORDER BY t.category, r.task_id, r.run_id, r.run_index""",

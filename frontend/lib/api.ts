@@ -73,7 +73,16 @@ export interface UnitTestCase {
   error: string | null;
 }
 
-/** Judge data of one result (llm_judge tasks only; null otherwise). */
+/** One checklist item as the judge decided it. */
+export interface JudgeCheck {
+  kind: "must" | "must_not";
+  criterion: string;
+  passed: boolean;
+  evidence: string;
+}
+
+/** Judge data of one result (llm_judge tasks only; null otherwise). judge_correctness and
+ *  judge_completeness are set in runs from before scoring version 5 only. */
 export interface JudgeFields {
   judge_correctness: number | null;
   judge_completeness: number | null;
@@ -81,6 +90,7 @@ export interface JudgeFields {
   judge_reasoning: string | null;
   judge_model: string | null;
   judge_raw: string | null;
+  judge_checks: JudgeCheck[] | null;
 }
 
 export interface ModelDetail {
@@ -167,9 +177,12 @@ export interface Task {
   category: string;
   prompt: string;
   reference_answer: string;
-  scoring_method: "exact_match" | "label_match" | "embedding_similarity" | "llm_judge" | "unit_tests";
+  scoring_method: "final_answer" | "exact_match" | "label_match" | "llm_judge" | "unit_tests";
   /** unit_tests only: the assert statements the model's code must pass. */
   tests?: string[];
+  /** llm_judge only: the judge's checklist. */
+  must?: string[];
+  must_not?: string[];
   /** Valid results over all runs and the average score; null without results. */
   n_valid: number;
   avg_score: number | null;

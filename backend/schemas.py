@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict
 
 ModelType = Literal["local", "cloud"]
 ResultStatus = Literal["ok", "error", "judge_error"]
-ScoringMethod = Literal["exact_match", "label_match", "embedding_similarity", "llm_judge", "unit_tests"]
+ScoringMethod = Literal["final_answer", "exact_match", "label_match", "llm_judge", "unit_tests"]
 
 
 class ApiModel(BaseModel):
@@ -54,6 +54,8 @@ class Task(ApiModel):
     reference_answer: str
     scoring_method: ScoringMethod
     tests: list[str] | None = None  # unit_tests only
+    must: list[str] | None = None  # llm_judge only: the judge's checklist
+    must_not: list[str] | None = None
     n_valid: int
     avg_score: float | None
 
@@ -104,8 +106,16 @@ class CategoryScore(ApiModel):
     avg_score: float
 
 
+class JudgeCheck(ApiModel):
+    kind: Literal["must", "must_not"]
+    criterion: str
+    passed: bool
+    evidence: str
+
+
 class JudgeFields(ApiModel):
-    """llm_judge results only; None otherwise."""
+    """llm_judge results only; None otherwise. judge_correctness and judge_completeness
+    are set in runs from before scoring version 5 only."""
 
     judge_correctness: float | None
     judge_completeness: float | None
@@ -113,6 +123,7 @@ class JudgeFields(ApiModel):
     judge_reasoning: str | None
     judge_model: str | None
     judge_raw: str | None
+    judge_checks: list[JudgeCheck] | None
 
 
 class UnitTestCase(ApiModel):

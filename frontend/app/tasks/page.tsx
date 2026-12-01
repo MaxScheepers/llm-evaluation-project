@@ -8,9 +8,9 @@ import { useToggleSet } from "@/lib/useToggleSet";
 import { Block, LoadError, SELECT, TEXT_BLOCK } from "@/components/ui";
 
 const METHOD_LABEL: Record<Task["scoring_method"], string> = {
+  final_answer: "final answer",
   exact_match: "exact match",
   label_match: "label match",
-  embedding_similarity: "embedding similarity",
   llm_judge: "LLM judge",
   unit_tests: "unit tests",
 };
@@ -32,6 +32,7 @@ export default function TasksPage() {
         <p className="text-sm text-gray-400 mt-1">
           The questions the models answer, with the reference answer and how each is scored. A
           reference with alternatives lists them separated by &quot;|&quot;; any one of them counts.
+          LLM judge tasks are scored by their checklist; the judge does not see the reference.
         </p>
       </div>
 
@@ -112,6 +113,16 @@ export default function TasksPage() {
                           <Block label="Reference answer">
                             <pre className={TEXT_BLOCK}>{t.reference_answer}</pre>
                           </Block>
+                          {t.must && t.must.length > 0 && (
+                            <Block label="Judge checklist: the answer must">
+                              <pre className={TEXT_BLOCK}>{t.must.map((c) => `• ${c}`).join("\n")}</pre>
+                            </Block>
+                          )}
+                          {t.must_not && t.must_not.length > 0 && (
+                            <Block label="Judge checklist: the answer must not (any hit scores 0)">
+                              <pre className={TEXT_BLOCK}>{t.must_not.map((c) => `• ${c}`).join("\n")}</pre>
+                            </Block>
+                          )}
                           {t.tests && t.tests.length > 0 && (
                             <Block label="Unit tests">
                               <pre className={TEXT_BLOCK}>{t.tests.join("\n")}</pre>

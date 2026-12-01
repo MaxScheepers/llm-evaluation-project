@@ -19,6 +19,7 @@ htmlcov/
 
 # SQLite database (generated at runtime)
 results/*.db
+backend/results/
 
 # OS
 .DS_Store

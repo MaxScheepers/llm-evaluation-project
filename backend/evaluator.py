@@ -35,6 +35,7 @@ from database import (
     init_db,
     insert_result,
     task_hash,
+    task_rubric,
     upsert_model,
     upsert_tasks,
 )
@@ -85,7 +86,7 @@ def load_datasets() -> dict[str, list[dict[str, Any]]]:
                 raise ValueError(f"Dataset {name!r}: label_match task {task['id']!r} has no label")
             # Checked for every task that has the field, not only unit_tests ones: tests are
             # stored and hashed for any task, and a malformed value would crash there.
-            if (task["scoring_method"] == "unit_tests" or "tests" in task) and not _valid_tests(task.get("tests")):
+            if (task["scoring_method"] == "unit_tests" or "tests" in task) and not _string_list(task.get("tests")):
                 raise ValueError(
                     f"Dataset {name!r}: task {task['id']!r} needs 'tests' as a non-empty "
                     "list of assert statements (strings)"
@@ -95,17 +96,25 @@ def load_datasets() -> dict[str, list[dict[str, Any]]]:
                     f"Task id {task['id']!r} is in both dataset {owner[task['id']]!r} and {name!r}; "
                     "ids must be unique across datasets."
                 )
+            if task["scoring_method"] == "llm_judge" and not (
+                _string_list(task.get("must")) and
+                ("must_not" not in task or task["must_not"] == [] or _string_list(task["must_not"]))
+            ):
+                raise ValueError(
+                    f"Dataset {name!r}: llm_judge task {task['id']!r} needs a checklist: 'must' as a "
+                    "non-empty list of strings and optionally 'must_not' as a list of strings"
+                )
             owner[task["id"]] = name
         datasets[name] = [{**task, "dataset": name} for task in tasks]
     return datasets
 
 
-def _valid_tests(tests: Any) -> bool:
-    """A non-empty list of non-empty strings (each one a test statement)."""
+def _string_list(value: Any) -> bool:
+    """A non-empty list of non-empty strings (unit tests, checklist items)."""
     return (
-        isinstance(tests, list)
-        and bool(tests)
-        and all(isinstance(t, str) and t.strip() for t in tests)
+        isinstance(value, list)
+        and bool(value)
+        and all(isinstance(item, str) and item.strip() for item in value)
     )
 
 
@@ -216,12 +225,10 @@ async def _evaluate_single(
     insert_result(
         **base, model_answer=response.text, correctness_score=scored.score,
         latency_ms=response.latency_ms,
-        # unit_tests: which tests failed and why (NULL when all passed). The status stays
-        # 'ok': a failed test is a valid (low) score, not a scoring error. error_message is
+        # unit_tests: which tests failed and why. final_answer: why it scored 0. NULL
+        # otherwise. The status stays 'ok': this is a valid (low) score, not a scoring error. error_message is
         # the one free-text column for such notes; the UI shows it under the result.
-        error_message=_test_note(scored),
-        judge_correctness=detail.correctness if detail else None,
-        judge_completeness=detail.completeness if detail else None,
+        error_message=_score_note(scored),
         judge_clarity=detail.clarity if detail else None,
         judge_reasoning=detail.reasoning if detail else None,
         judge_model=detail.model if detail else None,
@@ -277,11 +284,12 @@ async def _warm_up(models: list[BaseModel], include_judge: bool) -> None:
             log.info("warm-up of %s took %.1fs", name, time.perf_counter() - started)
 
 
-def _test_note(scored: ScoredAnswer) -> str | None:
-    """The unit test summary, only when a test failed: a full pass needs no note."""
+def _score_note(scored: ScoredAnswer) -> str | None:
+    """Why points are missing: the scorer's note, or the unit test summary when a test
+    failed. A full score needs no note."""
     outcome = scored.tests
     if outcome is None or outcome.passed == outcome.total:
-        return None
+        return scored.note
     return outcome.summary
 
 
@@ -292,6 +300,7 @@ async def _score(task: dict[str, Any], model_answer: str) -> ScoredAnswer:
         reference=task["reference_answer"],
         model_answer=model_answer,
         tests=task.get("tests"),
+        rubric=task_rubric(task),
     )
 
 

@@ -50,6 +50,6 @@ def test_judge_and_its_warm_up_call_the_chat_endpoint(monkeypatch):
         return httpx.Response(200, json={"message": {"content": "verdict"}})
 
     _transport(monkeypatch, handler)
-    assert asyncio.run(scoring._ollama_judge_call("p")) == "verdict"
+    assert asyncio.run(scoring._ollama_judge_call("p", {})) == "verdict"
     asyncio.run(scoring.warm_up_judge())
     assert seen == ["/api/chat", "/api/chat"]

@@ -62,7 +62,8 @@ def datasets(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "eval.db")
     folder = tmp_path / "datasets"
     folder.mkdir()
-    task = {"id": "t1", "category": "factual", "prompt": "p", "reference_answer": "r", "scoring_method": "llm_judge"}
+    task = {"id": "t1", "category": "factual", "prompt": "p", "reference_answer": "r", "scoring_method": "llm_judge",
+            "must": ["m"]}
     (folder / "basic.json").write_text(json.dumps([task]), encoding="utf-8")
     monkeypatch.setattr(evaluator, "DATASETS_DIR", folder)
     return folder

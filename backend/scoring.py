@@ -2,11 +2,15 @@
 Scoring methods for evaluating model answers against reference answers.
 
 Every method returns a score on the same 0–5 scale, where 0 means "wrong" and 5 "fully right":
-  - exact_match:          normalise + whole-word check → 0 or 5
+  - final_answer:         the value on the reply's last line "Answer: <value>" must equal the
+                          reference → 0 or 5
+  - exact_match:          normalise + whole-word check → 0 or 5 (no shipped task uses it: it
+                          also counts a right value that is only mentioned, and drops signs
+                          and decimal points; prefer final_answer)
   - label_match:          the whole normalised answer must be an allowed label → 0 or 5
-  - embedding_similarity: cosine similarity via sentence-transformers, rescaled → 0–5
-  - llm_judge:            local Ollama LLM rates correctness/completeness/clarity (1–5 each);
-                          weighted, gated on correctness and rescaled → 0–5
+  - llm_judge:            a local Ollama LLM answers, in one call, a yes/no question per
+                          checklist item of the task ("must" / "must_not") and rates clarity;
+                          the code computes the score from these verdicts (see judge_score) → 0–5
   - unit_tests:           run the model's code against the task's asserts (pass@1, like
                           HumanEval) → passed / total × 5
 
@@ -32,20 +36,14 @@ import shutil
 import signal
 import sys
 import tempfile
-import threading
 from dataclasses import dataclass
-from functools import lru_cache
+from decimal import Decimal
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-
-import numpy as np
+from typing import Any
 
 from config import JUDGE_MODEL
 from ollama_client import ollama_post
 from retry import attempts_for, with_retry
-
-if TYPE_CHECKING:
-    from sentence_transformers import SentenceTransformer
 
 log = logging.getLogger("scoring")
 
@@ -55,9 +53,11 @@ log = logging.getLogger("scoring")
 # v2: common 0–5 floor, weighted + gated judge, embedding rescaled from EMBED_FLOOR.
 # v3: code tasks scored by unit tests.
 # v4: summaries scored by the LLM judge instead of embedding similarity.
-SCORING_VERSION = 4
+# v5: judge answers per-task checklists and the code computes the score; factual and
+#     reasoning tasks compare only the final answer line; embedding similarity removed.
+SCORING_VERSION = 5
 
-SCORING_METHODS = ("exact_match", "label_match", "embedding_similarity", "llm_judge", "unit_tests")
+SCORING_METHODS = ("final_answer", "exact_match", "label_match", "llm_judge", "unit_tests")
 
 
 class JudgeError(Exception):
@@ -69,15 +69,27 @@ class JudgeError(Exception):
 
 
 @dataclass
+class CriterionVerdict:
+    """The judge's yes/no answer for one checklist item."""
+    kind: str  # "must" | "must_not"
+    criterion: str
+    applies: bool  # the answer does what the criterion describes
+    evidence: str  # the judge's quote or short explanation
+
+    @property
+    def passed(self) -> bool:
+        return self.applies if self.kind == "must" else not self.applies
+
+
+@dataclass
 class JudgeResult:
-    """One judge verdict: the three criteria (1–5), the combined 0–5 score, and the reasoning."""
+    """One judged answer: the checklist verdicts, clarity (1–5) and the computed 0–5 score."""
     score: float
-    correctness: float
-    completeness: float
+    verdicts: list[CriterionVerdict]
     clarity: float
-    reasoning: str | None
+    reasoning: str | None  # the failed criteria in words; None when all passed
     model: str
-    raw: str
+    raw: str  # JSON: verdicts with the judge's raw outputs (see judge_checks)
 
 
 @dataclass
@@ -90,11 +102,12 @@ class UnitTestOutcome:
 
 @dataclass
 class ScoredAnswer:
-    """A score plus the details of the method: the judge's verdict (llm_judge) or the
-    test outcome (unit_tests)."""
+    """A score plus the details of the method: the judge's verdict (llm_judge), the
+    test outcome (unit_tests) or why a final_answer scored 0 (note)."""
     score: float
     judge: JudgeResult | None = None
     tests: UnitTestOutcome | None = None
+    note: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -141,69 +154,102 @@ def label_match(reference: str, model_answer: str) -> float:
 
 
 # ---------------------------------------------------------------------------
-# Embedding similarity
+# Final answer (factual and reasoning tasks)
 # ---------------------------------------------------------------------------
 
-# Embedding runs in worker threads (see score()). One call at a time: it keeps CPU use
-# predictable and makes the first model load happen only once.
-_embed_lock = threading.Lock()
+# "Answer: 42", also written as "**Answer:** 42" or "Final answer: 42".
+_ANSWER_LINE = re.compile(r"^[\s>#*_`-]*(?:final\s+)?answer[\s*_`]*:(.*)$", re.IGNORECASE)
+_NUMBER = re.compile(r"[+-]?(?:\d{1,3}(?:[ ,]\d{3})+|\d+)(?:\.\d+)?")
 
 
-@lru_cache(maxsize=1)
-def _get_embedder() -> "SentenceTransformer":
-    # Imported here, not at module level: it pulls in torch, which takes seconds to load.
-    # Importing scoring (e.g. for SCORING_VERSION) stays cheap that way.
-    from sentence_transformers import SentenceTransformer
-
-    return SentenceTransformer("all-MiniLM-L6-v2")
-
-
-def _cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
-    denom = np.linalg.norm(a) * np.linalg.norm(b)
-    if denom == 0:
-        return 0.0
-    return float(np.dot(a, b) / denom)
-
-
-# Cosine similarity that counts as "no match". MiniLM gives unrelated English sentences
-# a cosine of roughly 0.0–0.3, so a raw cosine × 5 would hand an off-topic answer up to
-# 1.5 points. Similarities from the floor to 1 are spread over 0–5 instead.
-EMBED_FLOOR = 0.3
+def final_answer_value(model_answer: str) -> str | None:
+    """
+    The value on the answer line, or None if the reply does not end with one. Only the last
+    non-empty line counts (a closing code fence is ignored): the prompt asks for exactly
+    that, and a value mentioned earlier ("Sydney, not Canberra") must not count.
+    """
+    lines = [line.strip() for line in model_answer.splitlines()]
+    lines = [line for line in lines if line and not line.startswith("```")]
+    if not lines:
+        return None
+    match = _ANSWER_LINE.match(lines[-1])
+    if not match:
+        return None
+    return match.group(1).strip(" \t*_`") or None
 
 
-# No shipped task uses this since summaries moved to the judge; kept for custom datasets.
-def embedding_similarity(reference: str, model_answer: str) -> float:
-    """Cosine similarity between sentence embeddings, rescaled from [EMBED_FLOOR, 1] to 0–5."""
-    with _embed_lock:
-        embedder = _get_embedder()
-        vecs = embedder.encode([reference, model_answer])
-    sim = _cosine_similarity(vecs[0], vecs[1])
-    scaled = (sim - EMBED_FLOOR) / (1.0 - EMBED_FLOOR)
-    return round(min(1.0, max(0.0, scaled)) * 5.0, 3)
+def _normalise_value(text: str) -> str | Decimal:
+    """
+    A number as Decimal, so that 4 == 4.00 and 299,792,458.0 == 299792458 while sign and
+    decimal point stay significant. Any other value as lowercase text without quotes,
+    abbreviation dots, a closing period or a leading "the". A currency sign is ignored.
+    Units are not: the prompt asks for the value alone.
+    """
+    text = " ".join(text.lower().replace("\u2212", "-").split()).strip(" \"'*_`")
+    text = text.rstrip(".!").strip(" \"'*_`")
+    number = re.sub(r"^([+-]?)[$€£] ?", r"\1", text)
+    if _NUMBER.fullmatch(number):
+        return Decimal(re.sub(r"[ ,]", "", number))
+    text = re.sub(r"(?<!\d)\.|\.(?!\d)", "", text)  # "a.m." -> "am", "mt." -> "mt"
+    return text.removeprefix("the ")
+
+
+def final_answer(reference: str, model_answer: str) -> ScoredAnswer:
+    """
+    5.0 if the final answer equals the reference (alternatives separated by "|"), else 0.0
+    with the reason in `note`. A reply without the answer line scores 0: the method also
+    measures whether a model follows the requested format.
+    """
+    value = final_answer_value(model_answer)
+    if value is None:
+        return ScoredAnswer(0.0, note="no 'Answer: <value>' line at the end of the reply")
+    allowed = [_normalise_value(r) for r in reference.split("|") if r.strip()]
+    if _normalise_value(value) in allowed:
+        return ScoredAnswer(5.0)
+    return ScoredAnswer(0.0, note=f"final answer {_clip(value)!r} does not match the reference")
 
 
 # ---------------------------------------------------------------------------
 # LLM-as-judge (local Ollama)
 # ---------------------------------------------------------------------------
 
-# Prompt lives in prompts/judge_prompt.txt. Path is relative to this file, so it
-# resolves the same locally and inside the Docker image (COPY . . in backend/Dockerfile).
-_JUDGE_PROMPT_PATH = Path(__file__).parent / "prompts" / "judge_prompt.txt"
-_JUDGE_PROMPT = _JUDGE_PROMPT_PATH.read_text(encoding="utf-8")
+# The prompt lives in prompts/. The path is relative to this file, so it resolves the same
+# locally and inside the Docker image (COPY . . in backend/Dockerfile).
+_JUDGE_PROMPT = (Path(__file__).parent / "prompts" / "judge_prompt.txt").read_text(encoding="utf-8")
 # Fingerprint of the prompt text. A run stores it, so results made with an older prompt
 # stay recognisable after the prompt is edited.
 JUDGE_PROMPT_HASH = hashlib.sha256(_JUDGE_PROMPT.encode("utf-8")).hexdigest()[:16]
+JUDGE_SEED = 42
+# Context window of the judge. Question, answer, checklist and verdicts must fit: Ollama
+# cuts off a longer prompt without an error.
+JUDGE_NUM_CTX = 8192
 
 
-async def _ollama_judge_call(prompt: str) -> str:
-    """Send the judge prompt to Ollama and return the raw response text."""
+def _verdict_schema(items: int) -> dict[str, Any]:
+    """
+    The JSON schema Ollama restricts the output to: one required entry "s1", "s2", ... per
+    statement, so that none can be skipped, plus clarity. The order matters: the judge has
+    to write down its evidence before it decides.
+    """
+    verdict = {
+        "type": "object",
+        "properties": {"evidence": {"type": "string"}, "applies": {"type": "boolean"}},
+        "required": ["evidence", "applies"],
+    }
+    properties: dict[str, Any] = {f"s{number}": verdict for number in range(1, items + 1)}
+    properties["clarity"] = {"type": "integer", "minimum": 1, "maximum": 5}
+    return {"type": "object", "properties": properties, "required": list(properties)}
+
+
+async def _ollama_judge_call(prompt: str, schema: dict[str, Any]) -> str:
+    """Send one judge prompt to Ollama and return the raw response text."""
     payload = {
         "model": JUDGE_MODEL,
         "messages": [{"role": "user", "content": prompt}],
         "stream": False,
-        "format": "json",
+        "format": schema,
         "keep_alive": "30m",  # keep the judge loaded between calls
-        "options": {"temperature": 0.0},
+        "options": {"temperature": 0.0, "seed": JUDGE_SEED, "num_ctx": JUDGE_NUM_CTX},
     }
     return (await ollama_post("/api/chat", payload))["message"]["content"]
 
@@ -215,91 +261,118 @@ async def warm_up_judge() -> None:
         "messages": [{"role": "user", "content": "ok"}],
         "stream": False,
         "keep_alive": "30m",
-        "options": {"num_predict": 1},
+        # The same context size as the judge calls, or Ollama would reload the model.
+        "options": {"num_predict": 1, "num_ctx": JUDGE_NUM_CTX},
     }
     await ollama_post("/api/chat", payload)
 
 
-# Correctness dominates: a clear, complete answer with wrong facts must not score well.
-JUDGE_WEIGHTS = {"correctness": 0.6, "completeness": 0.25, "clarity": 0.15}
-# At or below this correctness the answer is wrong or broke a rule (the prompt caps
-# correctness at 2 for rule violations). The other criteria can then not lift the score.
-JUDGE_CORRECTNESS_GATE = 2.0
+# Content dominates: a clear answer that misses required points must not score well.
+CONTENT_WEIGHT = 0.85
+CLARITY_WEIGHT = 0.15
 
 
-def _criterion(data: dict[str, Any], key: str) -> float:
-    """One criterion from the judge's JSON, clamped to 1–5. Missing or non-numeric is an error:
-    a made-up default would put an invented score into the statistics."""
-    value = data.get(key)
-    try:
-        if isinstance(value, bool):
-            raise TypeError("bool")
-        number = float(value)  # also accepts numeric strings like "4"
-    except (TypeError, ValueError):
-        raise ValueError(f"judge output has no numeric {key!r}: {value!r}") from None
-    if number != number:  # NaN
-        raise ValueError(f"judge output has no numeric {key!r}: {value!r}")
-    return min(5.0, max(1.0, number))
-
-
-def judge_score(correctness: float, completeness: float, clarity: float) -> float:
+def judge_score(verdicts: list[CriterionVerdict], clarity: float) -> float:
     """
-    Combine the three 1–5 criteria into one 0–5 score.
-    Weighted mean (JUDGE_WEIGHTS), capped at correctness when correctness is at or below
-    the gate, then rescaled from 1–5 to 0–5 so that "completely wrong" is 0 as in exact_match.
+    The 0–5 score from the checklist and clarity (1–5):
+      - any violated "must_not" item: 0
+      - no "must" item fulfilled: 0 (clarity alone earns nothing)
+      - else 85 % content (share of fulfilled "must" items × 5) and 15 % clarity
+        (1–5 rescaled to 0–5).
     """
-    weighted = (
-        JUDGE_WEIGHTS["correctness"] * correctness
-        + JUDGE_WEIGHTS["completeness"] * completeness
-        + JUDGE_WEIGHTS["clarity"] * clarity
-    )
-    if correctness <= JUDGE_CORRECTNESS_GATE:
-        weighted = min(weighted, correctness)
-    return round((weighted - 1.0) / 4.0 * 5.0, 3)
+    must = [v for v in verdicts if v.kind == "must"]
+    if not must:
+        raise ValueError("a judged task needs at least one 'must' item")
+    fulfilled = sum(v.passed for v in must)
+    if fulfilled == 0 or any(v.kind == "must_not" and not v.passed for v in verdicts):
+        return 0.0
+    content = fulfilled / len(must) * 5.0
+    clarity_points = (clarity - 1.0) / 4.0 * 5.0
+    return round(CONTENT_WEIGHT * content + CLARITY_WEIGHT * clarity_points, 3)
 
 
-async def judge(question: str, reference: str, model_answer: str) -> JudgeResult:
+def _parse_verdicts(raw: str, rubric: dict[str, list[str]]) -> tuple[list[CriterionVerdict], float]:
     """
-    Use a local Ollama LLM to score the answer on correctness, completeness and clarity
-    (1–5 each). The score combines them on the 0–5 scale (see judge_score).
-    Raises JudgeError if the call fails or the output is not valid JSON; the error keeps
-    the raw judge output when there is one. There is deliberately no fallback to another
-    scoring method.
+    (verdicts in checklist order, clarity 1–5) from the judge's JSON. A missing entry or a
+    non-boolean verdict is an error: a made-up default would put an invented score into
+    the statistics. Clarity outside 1–5 is clamped.
     """
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        raise ValueError(f"judge output is not an object: {raw[:200]!r}")
+    verdicts: list[CriterionVerdict] = []
+    items = [(kind, criterion) for kind in ("must", "must_not") for criterion in rubric.get(kind, [])]
+    for number, (kind, criterion) in enumerate(items, 1):
+        entry = data.get(f"s{number}")
+        applies = entry.get("applies") if isinstance(entry, dict) else None
+        if not isinstance(applies, bool):
+            raise ValueError(f"judge output has no boolean 'applies' for s{number}: {raw[:200]!r}")
+        verdicts.append(CriterionVerdict(kind, criterion, applies, str(entry.get("evidence") or "").strip()))
+    clarity = data.get("clarity")
+    if isinstance(clarity, bool) or not isinstance(clarity, (int, float)):
+        raise ValueError(f"judge output has no numeric 'clarity': {raw[:200]!r}")
+    return verdicts, float(min(5, max(1, clarity)))
+
+
+def _failed_summary(verdicts: list[CriterionVerdict]) -> str | None:
+    failed = [
+        f"{'Missing' if v.kind == 'must' else 'Violation'}: {v.criterion}"
+        for v in verdicts
+        if not v.passed
+    ]
+    return "\n".join(failed) or None
+
+
+async def judge(question: str, rubric: dict[str, list[str]], model_answer: str) -> JudgeResult:
+    """
+    Let the local judge model check the answer against the task's checklist and rate its
+    clarity, all in one call. `rubric` is {"must": [...], "must_not": [...]}. Raises
+    JudgeError if the call fails or its output is unusable; the error keeps the raw output
+    when there is one. There is deliberately no fallback to another scoring method.
+    """
+    criteria = [*rubric.get("must", []), *rubric.get("must_not", [])]
     prompt = _JUDGE_PROMPT.format(
         question=question,
-        reference=reference,
         model_answer=model_answer,
+        statements="\n".join(f"s{number}: {criterion}" for number, criterion in enumerate(criteria, 1)),
     )
-
+    schema = _verdict_schema(len(criteria))
     raw: str | None = None
     try:
-        raw = await with_retry(lambda: _ollama_judge_call(prompt), attempts=attempts_for("ollama"), label="judge")
-        raw = raw.strip()
-
-        # Strip markdown code fences if present
-        cleaned = re.sub(r"^```(?:json)?\s*", "", raw)
-        cleaned = re.sub(r"\s*```$", "", cleaned)
-
-        data: dict[str, Any] = json.loads(cleaned)
-        correctness, completeness, clarity = (_criterion(data, key) for key in JUDGE_WEIGHTS)
-        reasoning = data.get("reasoning")
+        raw = (await with_retry(
+            lambda: _ollama_judge_call(prompt, schema), attempts=attempts_for("ollama"), label="judge"
+        )).strip()
+        verdicts, clarity = _parse_verdicts(raw, rubric)
         return JudgeResult(
-            score=judge_score(correctness, completeness, clarity),
-            correctness=correctness,
-            completeness=completeness,
+            score=judge_score(verdicts, clarity),
+            verdicts=verdicts,
             clarity=clarity,
-            reasoning=reasoning.strip() if isinstance(reasoning, str) and reasoning.strip() else None,
+            reasoning=_failed_summary(verdicts),
             model=JUDGE_MODEL,
-            raw=raw,
+            raw=json.dumps(
+                {
+                    "criteria": [
+                        {"kind": v.kind, "criterion": v.criterion, "applies": v.applies,
+                         "passed": v.passed, "evidence": v.evidence}
+                        for v in verdicts
+                    ],
+                    "output": raw,
+                },
+                ensure_ascii=False,
+            ),
         )
     except Exception as e:
         raise JudgeError(f"{type(e).__name__}: {e}", raw=raw) from e
 
 
-async def llm_judge(question: str, reference: str, model_answer: str) -> float:
-    """The judge's score alone (0–5). See judge() for the details."""
-    return (await judge(question, reference, model_answer)).score
+def judge_checks(raw: str | None) -> list[dict[str, Any]] | None:
+    """The checklist verdicts stored in a result's judge_raw, one {kind, criterion, passed,
+    evidence} per item. None for results without them (other methods, older judge)."""
+    try:
+        criteria = json.loads(raw or "")["criteria"]
+        return [{key: c[key] for key in ("kind", "criterion", "passed", "evidence")} for c in criteria]
+    except (ValueError, KeyError, TypeError):
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -636,21 +709,24 @@ async def score_detailed(
     reference: str,
     model_answer: str,
     tests: list[str] | None = None,
+    rubric: dict[str, list[str]] | None = None,
 ) -> ScoredAnswer:
     """
     Dispatch to the correct scoring method. The score is always a float in [0, 5].
     For llm_judge the judge's details come along, for unit_tests the test outcome.
-    `tests` (asserts as source lines) is needed by unit_tests only.
+    `tests` (asserts as source lines) is needed by unit_tests only, `rubric` (the
+    checklist) by llm_judge only.
     """
-    if method == "exact_match":
+    if method == "final_answer":
+        return final_answer(reference, model_answer)
+    elif method == "exact_match":
         return ScoredAnswer(exact_match(reference, model_answer))
     elif method == "label_match":
         return ScoredAnswer(label_match(reference, model_answer))
-    elif method == "embedding_similarity":
-        # CPU-bound and synchronous: run it off the event loop so other calls keep going.
-        return ScoredAnswer(await asyncio.to_thread(embedding_similarity, reference, model_answer))
     elif method == "llm_judge":
-        result = await judge(question, reference, model_answer)
+        if not rubric or not rubric.get("must"):
+            raise ValueError("Scoring method 'llm_judge' needs a checklist with 'must' items")
+        result = await judge(question, rubric, model_answer)
         return ScoredAnswer(result.score, result)
     elif method == "unit_tests":
         if not tests:
@@ -667,6 +743,7 @@ async def score(
     reference: str,
     model_answer: str,
     tests: list[str] | None = None,
+    rubric: dict[str, list[str]] | None = None,
 ) -> float:
     """Like score_detailed, but only the score."""
-    return (await score_detailed(method, question, reference, model_answer, tests)).score
+    return (await score_detailed(method, question, reference, model_answer, tests, rubric)).score
