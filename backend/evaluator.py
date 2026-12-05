@@ -24,6 +24,7 @@ from config import (
     DEFAULT_TASKS_PER_CATEGORY,
     GENERATION_CONFIG,
     JUDGE_MODEL,
+    JUDGE_PROVIDER,
     PROVIDER_LIMITS,
 )
 from database import (
@@ -40,6 +41,7 @@ from database import (
     upsert_tasks,
 )
 from models import BaseModel, build_default_models
+from openrouter_client import api_key
 from retry import attempts_for, with_retry
 from scoring import (
     JUDGE_PROMPT_HASH,
@@ -52,8 +54,6 @@ from scoring import (
 )
 
 REQUIRED_TASK_KEYS = {"id", "category", "prompt", "reference_answer", "scoring_method"}
-# The judge runs on Ollama, so judge calls share the Ollama limit.
-JUDGE_PROVIDER = "ollama"
 
 log = logging.getLogger("evaluator")
 
@@ -205,7 +205,7 @@ async def _evaluate_single(
         log.warning("answer cut off at the output limit: model=%s  task=%s", model.model_id, task["id"])
 
     # 2. Scoring. The answer is valid even if scoring fails, so keep it.
-    #    The judge runs on Ollama and takes an Ollama slot. The model slot above is
+    #    The judge takes a slot of its own provider. The model slot above is
     #    already released, so slots are never held while waiting for another one.
     try:
         if judged:
@@ -379,6 +379,9 @@ async def run_evaluation(
     tasks = _select_run_tasks(raw_tasks, get_all_tasks(), tasks_per_category, dataset)
 
     uses_judge = any(t["scoring_method"] == "llm_judge" for t in tasks)
+    if uses_judge and JUDGE_PROVIDER == "openrouter" and not api_key():
+        # Fail before any model call: without a key every judged result would end as an error.
+        raise EnvironmentError("JUDGE_PROVIDER=openrouter needs OPENROUTER_API_KEY")
     run_id = create_run(
         repetitions, tasks_per_category,
         judge_model=JUDGE_MODEL if uses_judge else None,

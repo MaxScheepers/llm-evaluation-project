@@ -107,6 +107,6 @@ def test_retry_after_invalid_or_missing_is_none():
 
 
 def test_attempts_per_provider():
-    assert attempts_for("groq") == 4
+    assert attempts_for("openrouter") == 4
     assert attempts_for("ollama") == 2  # one retry only
     assert attempts_for("something-new") == 4  # default

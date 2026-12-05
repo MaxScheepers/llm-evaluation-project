@@ -231,7 +231,7 @@ def get_model_results(
     scope: Literal["all", "last"] = "all",
     run: int | None = Query(default=None, ge=1),
 ) -> dict[str, Any]:
-    # ":path" because model ids can contain a slash (e.g. "groq-qwen/qwen3.8-27b"). A
+    # ":path" because model ids can contain a slash (e.g. "openrouter-deepseek/deepseek-v4-flash"). A
     # percent-encoded slash (%2F) is decoded before routing, so a plain {model_id} would not match.
     if dataset is not None:
         _require_dataset(dataset)

@@ -1,16 +1,16 @@
 """
-Model connectors for Ollama (local) and Groq.
+Model connectors for Ollama (local) and OpenRouter (cloud).
 Each connector exposes a uniform async interface: generate(prompt) -> (text, latency_ms).
 """
 
 import logging
-import os
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
-from config import GENERATION_CONFIG, GROQ_MODELS, OLLAMA_BASE_URL, OLLAMA_MODELS
+from config import GENERATION_CONFIG, OLLAMA_BASE_URL, OLLAMA_MODELS, OPENROUTER_MODELS
 from ollama_client import ollama_post
+from openrouter_client import api_key, openrouter_chat
 
 log = logging.getLogger("models")
 
@@ -79,42 +79,37 @@ class OllamaModel(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Groq
+# OpenRouter (cloud)
 # ---------------------------------------------------------------------------
 
-class GroqModel(BaseModel):
-    provider = "groq"
+class OpenRouterModel(BaseModel):
+    provider = "openrouter"
     model_type = "cloud"
 
-    def __init__(self, model_name: str = "llama-3.1-8b-instant"):
-        from groq import AsyncGroq
-        api_key = os.environ.get("GROQ_API_KEY")
-        if not api_key:
-            raise EnvironmentError("GROQ_API_KEY not set in environment")
-        # max_retries=0: retries are handled in retry.py, not twice (SDK default is 2).
-        self._client = AsyncGroq(api_key=api_key, max_retries=0)
-        self.groq_model_name = model_name
-        self.model_id = f"groq-{model_name}"
+    def __init__(self, model_name: str):
+        if not api_key():
+            raise EnvironmentError("OPENROUTER_API_KEY not set in environment")
+        self.openrouter_model_name = model_name
+        self.model_id = f"openrouter-{model_name}"
 
     async def generate(self, prompt: str) -> ModelResponse:
+        payload = {
+            "model": self.openrouter_model_name,
+            "messages": [{"role": "user", "content": prompt}],
+            "temperature": GENERATION_CONFIG["temperature"],
+            "seed": GENERATION_CONFIG["seed"],
+            "max_tokens": GENERATION_CONFIG["max_output_tokens"],
+        }
         start = time.perf_counter()
-        response = await self._client.chat.completions.create(
-            model=self.groq_model_name,
-            messages=[{"role": "user", "content": prompt}],
-            temperature=GENERATION_CONFIG["temperature"],
-            seed=GENERATION_CONFIG["seed"],
-            # The API's newer name is max_completion_tokens; the pinned SDK only knows this one.
-            max_tokens=GENERATION_CONFIG["max_output_tokens"],
-        )
+        data = await openrouter_chat(payload)
         latency_ms = (time.perf_counter() - start) * 1000
 
-        choice = response.choices[0]
-        reason = getattr(choice, "finish_reason", None)
-        if choice.message.content is None:
-            raise ValueError(f"Groq returned no text content (finish_reason={reason})")
-        text = choice.message.content.strip()
-
-        return ModelResponse(text=text, latency_ms=latency_ms, finish_reason=reason)
+        choice = data["choices"][0]
+        reason = choice.get("finish_reason")
+        content = (choice.get("message") or {}).get("content")
+        if not content:
+            raise ValueError(f"OpenRouter returned no text content (finish_reason={reason})")
+        return ModelResponse(text=content.strip(), latency_ms=latency_ms, finish_reason=reason)
 
 
 # ---------------------------------------------------------------------------
@@ -133,11 +128,11 @@ def build_default_models() -> list[BaseModel]:
         models.append(OllamaModel(ollama_name))
 
     # Cloud models (skip if key missing)
-    if os.environ.get("GROQ_API_KEY"):
-        for groq_name in GROQ_MODELS:
+    if api_key():
+        for name in OPENROUTER_MODELS:
             try:
-                models.append(GroqModel(groq_name))
+                models.append(OpenRouterModel(name))
             except Exception as e:
-                log.warning("Skipping Groq model %s: %s", groq_name, e)
+                log.warning("Skipping OpenRouter model %s: %s", name, e)
 
     return models

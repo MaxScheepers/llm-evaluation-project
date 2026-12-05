@@ -29,18 +29,33 @@ DB_PATH = Path(__file__).parent / "results" / "eval.db"
 
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
 
-# The models under test. The Groq models are only used when GROQ_API_KEY is set.
-# Verify Groq IDs against its /models endpoint: Groq retires models.
+# The models under test. The OpenRouter models are only used when OPENROUTER_API_KEY is
+# set. Take small, cheap models that accept temperature and seed (reasoning models do not,
+# and their thinking tokens would eat the output limit). Verify the IDs against
+# https://openrouter.ai/api/v1/models: providers retire models.
 OLLAMA_MODELS = ("llama3.1:8b", "mistral:7b")
-GROQ_MODELS = ("qwen/qwen3.8-27b", "allam-2-7b")
+OPENROUTER_MODELS = (
+    "google/gemini-2.5-flash-lite",
+    "deepseek/deepseek-v4-flash",
+    "deepseek/deepseek-v4-pro",
+)
+
+OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
+OPENROUTER_TIMEOUT_S = 120.0
 
 # Per-request timeout for Ollama, for tested models and the judge. Covers loading the
 # model into memory plus generation.
 OLLAMA_TIMEOUT_S = 300.0
 
-# Local Ollama model used as judge. It should not be one of the models under test, so
-# that no model grades itself. Pull with: ollama pull qwen2.5:7b
-JUDGE_MODEL = os.environ.get("JUDGE_MODEL", "qwen2.5:7b")
+# Where the judge runs: "ollama" (local) or "openrouter" (a stronger cloud model). The judge
+# should not come from the same model family as a tested model, so that no model is graded
+# by its own family. The app does not check this.
+JUDGE_PROVIDER = os.environ.get("JUDGE_PROVIDER", "ollama")
+if JUDGE_PROVIDER not in ("ollama", "openrouter"):
+    raise ValueError(f"JUDGE_PROVIDER must be 'ollama' or 'openrouter', not {JUDGE_PROVIDER!r}")
+# Judge model. Ollama: pull it first (ollama pull qwen2.5:7b). OpenRouter: a model ID.
+_DEFAULT_JUDGE_MODELS = {"ollama": "qwen2.5:7b", "openrouter": "openai/gpt-4.1"}
+JUDGE_MODEL = os.environ.get("JUDGE_MODEL", _DEFAULT_JUDGE_MODELS[JUDGE_PROVIDER])
 
 # Generation settings for every model under test, local and cloud alike, so that the
 # comparison is fair (Ollama would otherwise sample at its default temperature 0.8 and
@@ -65,12 +80,14 @@ MAX_REPETITIONS = 5
 DEFAULT_TASKS_PER_CATEGORY = 3
 MAX_TASKS_PER_CATEGORY = 10
 
-# Max simultaneous calls per provider. Groq: 1000 OTPM rate limit. Ollama: one local
-# model at a time, because test models and the judge share 16 GB of memory.
-PROVIDER_LIMITS: dict[str, int] = {"groq": 1, "ollama": 1}
+# Max simultaneous calls per provider. OpenRouter: tested models and judge share this
+# limit. Ollama: one local model at a time, because test models and the judge share 16 GB
+# of memory.
+PROVIDER_LIMITS: dict[str, int] = {"openrouter": 4, "ollama": 1}
 
-# Total attempts (first try plus retries) per provider. Groq rate-limits (429) and usually
-# recovers, so it gets more attempts. Ollama has no rate limit: a timeout there means
-# overload or low memory, and a long retry chain would block the single Ollama slot
-# (each attempt can take up to the full timeout).
-ATTEMPTS_BY_PROVIDER: dict[str, int] = {"groq": 4, "ollama": 2}
+# Total attempts (first try plus retries) per provider. OpenRouter rate-limits (429) and
+# providers behind it fail now and then, but usually recover, so it gets more attempts.
+# Ollama has no rate limit: a timeout there means overload or low memory, and a long
+# retry chain would block the single Ollama slot (each attempt can take up to the full
+# timeout).
+ATTEMPTS_BY_PROVIDER: dict[str, int] = {"openrouter": 4, "ollama": 2}

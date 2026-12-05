@@ -17,7 +17,7 @@ class FakeModel:
     def __init__(self, model_id, provider, tracker, fail=None):
         self.model_id = model_id
         self.provider = provider
-        self.model_type = "cloud" if provider == "groq" else "local"
+        self.model_type = "cloud" if provider == "openrouter" else "local"
         self.tracker = tracker
         self.fail = fail
 
@@ -57,14 +57,14 @@ def test_provider_limit_is_respected(monkeypatch, tracker, rows):
     sems_holder = {}
 
     async def go():
-        sems_holder.update({p: asyncio.Semaphore(n) for p, n in {"groq": 1, "ollama": 2}.items()})
-        models = [FakeModel("g", "groq", tracker), FakeModel("o", "ollama", tracker)]
+        sems_holder.update({p: asyncio.Semaphore(n) for p, n in {"openrouter": 1, "ollama": 2}.items()})
+        models = [FakeModel("g", "openrouter", tracker), FakeModel("o", "ollama", tracker)]
         await asyncio.gather(*[
             evaluator._evaluate_single(m, TASK, 1, i, sems_holder) for m in models for i in range(6)
         ])
 
     asyncio.run(go())
-    assert tracker["max"]["groq"] == 1
+    assert tracker["max"]["openrouter"] == 1
     assert tracker["max"]["ollama"] == 2
     assert len(rows) == 12
     # insert_result defaults status to "ok", so success rows carry no explicit status
@@ -78,13 +78,13 @@ def test_providers_run_in_parallel_to_each_other(monkeypatch, tracker, rows):
     monkeypatch.setattr(evaluator, "score_detailed", fake_score)
 
     async def go():
-        sems = {"groq": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
-        models = [FakeModel("g", "groq", tracker), FakeModel("o", "ollama", tracker)]
+        sems = {"openrouter": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
+        models = [FakeModel("g", "openrouter", tracker), FakeModel("o", "ollama", tracker)]
         await asyncio.gather(*[evaluator._evaluate_single(m, TASK, 1, i, sems) for m in models for i in range(4)])
 
     asyncio.run(go())
     # Each provider is capped at 1, but both run at once: total concurrency reaches 2.
-    assert tracker["max"] == {"groq": 1, "ollama": 1}
+    assert tracker["max"] == {"openrouter": 1, "ollama": 1}
     assert tracker["max_total"] == 2
 
 
@@ -95,8 +95,8 @@ def test_model_failure_is_stored_as_error_row(monkeypatch, tracker, rows):
     monkeypatch.setattr(evaluator, "score_detailed", fake_score)
 
     async def go():
-        sems = {"groq": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
-        m = FakeModel("g", "groq", tracker, fail=ValueError("bad request"))
+        sems = {"openrouter": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
+        m = FakeModel("g", "openrouter", tracker, fail=ValueError("bad request"))
         await evaluator._evaluate_single(m, TASK, 1, 0, sems)
 
     asyncio.run(go())
@@ -114,8 +114,8 @@ def test_judge_failure_keeps_answer_and_marks_judge_error(monkeypatch, tracker, 
     task = {**TASK, "scoring_method": "llm_judge"}
 
     async def go():
-        sems = {"groq": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
-        await evaluator._evaluate_single(FakeModel("g", "groq", tracker), task, 1, 0, sems)
+        sems = {"openrouter": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
+        await evaluator._evaluate_single(FakeModel("g", "openrouter", tracker), task, 1, 0, sems)
 
     asyncio.run(go())
     row = rows[0]
@@ -138,8 +138,8 @@ def test_judge_shares_the_ollama_limit_with_local_models(monkeypatch, tracker, r
     task = {**TASK, "scoring_method": "llm_judge"}
 
     async def go():
-        sems = {"groq": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
-        models = [FakeModel("g", "groq", tracker), FakeModel("o", "ollama", tracker)]
+        sems = {"openrouter": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
+        models = [FakeModel("g", "openrouter", tracker), FakeModel("o", "ollama", tracker)]
         await asyncio.gather(*[evaluator._evaluate_single(m, task, 1, i, sems) for m in models for i in range(4)])
 
     asyncio.run(go())
@@ -164,13 +164,13 @@ def _http_error(status):
     return httpx.HTTPStatusError("boom", request=request, response=httpx.Response(status, request=request))
 
 
-def test_ollama_gets_two_attempts_and_groq_four(monkeypatch, tracker, rows):
+def test_ollama_gets_two_attempts_and_openrouter_four(monkeypatch, tracker, rows):
     _fast_retry(monkeypatch)
 
     async def go():
-        sems = {"groq": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
+        sems = {"openrouter": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
         o = FakeModel("o", "ollama", tracker, fail=httpx.ReadTimeout("slow"))
-        g = FakeModel("g", "groq", tracker, fail=_http_error(503))
+        g = FakeModel("g", "openrouter", tracker, fail=_http_error(503))
         await evaluator._evaluate_single(o, TASK, 1, 0, sems)
         await evaluator._evaluate_single(g, TASK, 1, 0, sems)
 
@@ -209,7 +209,7 @@ def test_warm_up_loads_first_local_model_then_judge(monkeypatch):
 def test_warm_up_ignores_cloud_models(monkeypatch):
     calls = []
     _patch_judge_warm_up(monkeypatch, calls)
-    models = [WarmModel("g", calls, provider="groq"), WarmModel("o", calls)]
+    models = [WarmModel("g", calls, provider="openrouter"), WarmModel("o", calls)]
     asyncio.run(evaluator._warm_up(models, include_judge=False))
     assert calls == ["o"]
 
@@ -234,7 +234,7 @@ def test_models_without_warm_up_do_nothing():
 
     class Plain(BaseModel):
         model_id = "p"
-        provider = "groq"
+        provider = "openrouter"
         model_type = "cloud"
 
         async def generate(self, prompt):
@@ -261,7 +261,7 @@ def _coverage(monkeypatch, coverage, finished_runs=0):
 def test_plan_run_counts_evaluations_and_judge_calls(monkeypatch, tracker):
     monkeypatch.setattr(evaluator, "load_tasks", lambda dataset: _plan_tasks())
     _coverage(monkeypatch, {"a2": 1, "b2": 1})  # the label_match tasks were already used
-    models = [FakeModel("g", "groq", tracker), FakeModel("o", "ollama", tracker)]
+    models = [FakeModel("g", "openrouter", tracker), FakeModel("o", "ollama", tracker)]
     plan = evaluator.plan_run(models, repetitions=3, tasks_per_category=2, dataset="d")
     # 2 categories x 2 tasks (both llm_judge) = 4 tasks
     assert plan["tasks"] == 4
@@ -269,12 +269,12 @@ def test_plan_run_counts_evaluations_and_judge_calls(monkeypatch, tracker):
     assert plan["categories"] == ["a", "b"]
     assert plan["evaluations"] == 2 * 4 * 3
     assert plan["judge_calls"] == 2 * 4 * 3
-    assert [m["provider"] for m in plan["models"]] == ["groq", "ollama"]
+    assert [m["provider"] for m in plan["models"]] == ["openrouter", "ollama"]
 
 
 def test_plan_run_without_limit_uses_all_tasks(monkeypatch, tracker):
     monkeypatch.setattr(evaluator, "load_tasks", lambda dataset: _plan_tasks())
-    plan = evaluator.plan_run([FakeModel("g", "groq", tracker)], repetitions=1, tasks_per_category=None, dataset="d")
+    plan = evaluator.plan_run([FakeModel("g", "openrouter", tracker)], repetitions=1, tasks_per_category=None, dataset="d")
     assert plan["tasks"] == 6
     assert plan["judge_calls"] == 4  # 2 of 3 tasks per category use the judge
 
@@ -287,7 +287,7 @@ def test_plan_run_lists_selected_tasks_sorted_by_category_and_id(monkeypatch, tr
     ]
     monkeypatch.setattr(evaluator, "load_tasks", lambda dataset: unsorted)
     _coverage(monkeypatch, {"x": 2})
-    plan = evaluator.plan_run([FakeModel("g", "groq", tracker)], repetitions=1, tasks_per_category=1, dataset="d")
+    plan = evaluator.plan_run([FakeModel("g", "openrouter", tracker)], repetitions=1, tasks_per_category=1, dataset="d")
     assert plan["task_ids"] == ["y", "z"]  # "x" was used more often than "z"
     assert plan["judge_calls"] == 0
 
@@ -308,8 +308,8 @@ def test_tasks_removed_from_the_file_are_not_run_or_counted():
 
 def _run_one(tracker, task):
     async def go():
-        sems = {"groq": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
-        await evaluator._evaluate_single(FakeModel("g", "groq", tracker), task, 1, 0, sems)
+        sems = {"openrouter": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
+        await evaluator._evaluate_single(FakeModel("g", "openrouter", tracker), task, 1, 0, sems)
 
     asyncio.run(go())
 
@@ -462,8 +462,8 @@ def test_an_unexpected_error_cancels_the_other_evaluations(monkeypatch, tracker)
     monkeypatch.setattr(evaluator, "score_detailed", fake_score)
 
     async def go():
-        sems = {"groq": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
-        models = [FakeModel("broken", "groq", tracker), FakeModel("o", "ollama", tracker)]
+        sems = {"openrouter": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
+        models = [FakeModel("broken", "openrouter", tracker), FakeModel("o", "ollama", tracker)]
         with pytest.raises(RuntimeError, match="database is locked"):
             await evaluator._evaluate_all(models, [TASK], 1, 5, sems)
         # No evaluation task is left that could call a model or store a result later.
@@ -472,3 +472,22 @@ def test_an_unexpected_error_cancels_the_other_evaluations(monkeypatch, tracker)
     asyncio.run(go())
     assert len(stored) < 5
 
+
+
+def test_cloud_judge_without_key_fails_before_any_model_call(monkeypatch):
+    monkeypatch.setattr(evaluator, "JUDGE_PROVIDER", "openrouter")
+    monkeypatch.setattr(evaluator, "api_key", lambda: None)
+    monkeypatch.setattr(evaluator, "init_db", lambda: None)
+    monkeypatch.setattr(evaluator, "upsert_model", lambda *a, **k: None)
+    monkeypatch.setattr(evaluator, "sync_tasks", lambda: None)
+    monkeypatch.setattr(evaluator, "get_all_tasks", lambda: [])
+    task = {"id": "t", "scoring_method": "llm_judge"}
+    monkeypatch.setattr(evaluator, "load_tasks", lambda dataset: [task])
+    monkeypatch.setattr(evaluator, "_select_run_tasks", lambda *a, **k: [task])
+
+    def no_run(*a, **k):
+        raise AssertionError("run must not be created")
+
+    monkeypatch.setattr(evaluator, "create_run", no_run)
+    with pytest.raises(EnvironmentError, match="OPENROUTER_API_KEY"):
+        asyncio.run(evaluator.run_evaluation("basic", models=[FakeModel("m", "ollama", {})]))

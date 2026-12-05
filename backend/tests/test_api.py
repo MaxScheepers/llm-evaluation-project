@@ -9,7 +9,7 @@ import database as db
 import evaluator
 import main
 
-MODEL = "groq-qwen/qwen3.8-27b"  # model ids can contain a slash
+MODEL = "openrouter-qwen/qwen3.8-27b"  # model ids can contain a slash
 
 
 def _task(task_id, category="factual", dataset_method="label_match"):
@@ -28,7 +28,7 @@ def client(tmp_path, monkeypatch):
 
     db.init_db()
     evaluator.sync_tasks()
-    db.upsert_model(MODEL, MODEL, "groq", "cloud")
+    db.upsert_model(MODEL, MODEL, "openrouter", "cloud")
     for dataset, task_id, score in [("basic", "t1", 4.0), ("hard", "h1", 2.0)]:
         run_id = db.create_run(dataset=dataset)
         db.finish_run(run_id, "completed")
@@ -38,13 +38,13 @@ def client(tmp_path, monkeypatch):
 
 def test_model_detail_works_for_an_id_with_an_encoded_slash(client):
     # The browser sends encodeURIComponent(id): the slash arrives as %2F.
-    resp = client.get("/results/groq-qwen%2Fqwen3.8-27b?scope=all")
+    resp = client.get("/results/openrouter-qwen%2Fqwen3.8-27b?scope=all")
     assert resp.status_code == 200
     assert resp.json()["model_id"] == MODEL
 
 
 def test_model_detail_works_for_an_id_with_a_plain_slash(client):
-    assert client.get("/results/groq-qwen/qwen3.8-27b?scope=last").status_code == 200
+    assert client.get("/results/openrouter-qwen/qwen3.8-27b?scope=last").status_code == 200
 
 
 def test_model_detail_unknown_model_is_404(client):

@@ -12,7 +12,6 @@ from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
 import httpx
-from groq import APIConnectionError
 
 from config import ATTEMPTS_BY_PROVIDER
 
@@ -31,7 +30,7 @@ def attempts_for(provider: str) -> int:
 
 
 def _status_code(exc: BaseException) -> int | None:
-    """HTTP status of httpx and groq errors, else None."""
+    """HTTP status of httpx and OpenRouter errors, else None."""
     status = getattr(exc, "status_code", None)
     if status is None:
         status = getattr(getattr(exc, "response", None), "status_code", None)
@@ -42,7 +41,7 @@ def is_retryable(exc: BaseException) -> bool:
     status = _status_code(exc)
     if status is not None:
         return status in (408, 429) or status >= 500
-    return isinstance(exc, (httpx.TransportError, APIConnectionError, asyncio.TimeoutError))
+    return isinstance(exc, (httpx.TransportError, asyncio.TimeoutError))
 
 
 def retry_after_seconds(exc: BaseException) -> float | None:

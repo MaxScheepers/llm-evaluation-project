@@ -5,7 +5,6 @@ Only checks which models get registered. No API calls are made.
 """
 
 import asyncio
-import types
 
 import pytest
 
@@ -16,51 +15,51 @@ from scoring import llm_judge
 
 
 def test_no_keys_returns_only_ollama_models(monkeypatch):
-    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     result = models.build_default_models()
     assert len(result) == 2
     assert all(m.provider == "ollama" for m in result)
 
 
-def test_empty_groq_key_is_treated_as_missing(monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", "")
+def test_empty_key_is_treated_as_missing(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "")
     result = models.build_default_models()
     assert all(m.provider == "ollama" for m in result)
     assert len(result) == 2
 
 
-def test_groq_key_adds_groq_model(monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+def test_key_adds_the_openrouter_models(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     result = models.build_default_models()
     ids = [m.model_id for m in result]
-    assert len(result) == 4
-    assert "groq-qwen/qwen3.8-27b" in ids
-    assert "groq-allam-2-7b" in ids
+    assert len(result) == 2 + len(config.OPENROUTER_MODELS)
+    assert all(f"openrouter-{name}" in ids for name in config.OPENROUTER_MODELS)
 
 
-def test_groq_constructor_failure_skips_groq_without_raising(monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+def test_constructor_failure_skips_the_model_without_raising(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
 
     def boom(*args, **kwargs):
         raise RuntimeError("cannot construct")
 
-    monkeypatch.setattr(models, "GroqModel", boom)
+    monkeypatch.setattr(models, "OpenRouterModel", boom)
     result = models.build_default_models()
     assert len(result) == 2
     assert all(m.provider == "ollama" for m in result)
 
 
 def test_judge_model_is_not_a_test_model(monkeypatch):
-
-    monkeypatch.setenv("GROQ_API_KEY", "test-key")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     tested = [m.ollama_model_name for m in models.build_default_models() if m.provider == "ollama"]
+    tested += [m.openrouter_model_name for m in models.build_default_models() if m.provider == "openrouter"]
     assert llm_judge.JUDGE_MODEL not in tested
 
 
-def test_groq_sdk_retries_are_disabled(monkeypatch):
-    # Retries live in retry.py. SDK retries on top would multiply the attempts.
-    monkeypatch.setenv("GROQ_API_KEY", "test-key")
-    assert models.GroqModel("qwen/qwen3.8-27b")._client.max_retries == 0
+def test_judge_defaults_to_the_local_model():
+    assert config.JUDGE_PROVIDER in ("ollama", "openrouter")
+    assert config._DEFAULT_JUDGE_MODELS["ollama"] == "qwen2.5:7b"
+    # the default cloud judge must not be one of the default tested cloud models
+    assert config._DEFAULT_JUDGE_MODELS["openrouter"] not in config.OPENROUTER_MODELS
 
 
 def test_ollama_timeout_is_300_seconds():
@@ -102,37 +101,31 @@ def test_ollama_sends_the_shared_generation_config(monkeypatch):
     assert sent["options"] == {"temperature": 0.0, "seed": 42, "num_predict": 1024}
 
 
-def test_groq_sends_the_shared_generation_config(monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", "test-key")
-    model = models.GroqModel("qwen/qwen3.8-27b")
+def test_openrouter_sends_the_shared_generation_config(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    model = models.OpenRouterModel("google/gemini-2.5-flash-lite")
     sent = {}
 
-    async def create(**kwargs):
-        sent.update(kwargs)
-        message = types.SimpleNamespace(content=" hi ")
-        return types.SimpleNamespace(choices=[types.SimpleNamespace(message=message, finish_reason="stop")])
+    async def chat(payload):
+        sent.update(payload)
+        return {"choices": [{"message": {"content": " hi "}, "finish_reason": "stop"}]}
 
-    model._client = types.SimpleNamespace(
-        chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=create))
-    )
+    monkeypatch.setattr(models, "openrouter_chat", chat)
     response = asyncio.run(model.generate("p"))
     assert (response.text, response.finish_reason) == ("hi", "stop")
+    assert sent["model"] == "google/gemini-2.5-flash-lite"
     assert sent["temperature"] == models.GENERATION_CONFIG["temperature"]
     assert sent["seed"] == models.GENERATION_CONFIG["seed"]
     assert sent["max_tokens"] == models.GENERATION_CONFIG["max_output_tokens"]
 
 
-def test_groq_answer_without_content_raises_a_clear_error(monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", "test-key")
-    model = models.GroqModel("qwen/qwen3.8-27b")
+def test_openrouter_answer_without_content_raises_a_clear_error(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    model = models.OpenRouterModel("openai/gpt-4.1-nano")
 
-    async def create(**kwargs):
-        choice = types.SimpleNamespace(message=types.SimpleNamespace(content=None), finish_reason="length")
-        return types.SimpleNamespace(choices=[choice])
+    async def chat(payload):
+        return {"choices": [{"message": {"content": None}, "finish_reason": "length"}]}
 
-    model._client = types.SimpleNamespace(
-        chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=create))
-    )
+    monkeypatch.setattr(models, "openrouter_chat", chat)
     with pytest.raises(ValueError, match="no text content.*length"):
         asyncio.run(model.generate("p"))
-

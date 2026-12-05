@@ -19,7 +19,7 @@ from scoring import JUDGE_PROMPT_HASH
 def tmp_db(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_PATH", tmp_path / "eval.db")
     db.init_db()
-    db.upsert_model("m1", "m1", "groq", "cloud")
+    db.upsert_model("m1", "m1", "openrouter", "cloud")
     db.upsert_tasks([{"id": "t1", "category": "factual", "prompt": "p",
                       "reference_answer": "r", "scoring_method": "final_answer"}])
     # Completed, so that scope "all" (completed runs only) includes it.
@@ -169,7 +169,7 @@ def test_all_scope_ignores_runs_with_fewer_than_three_reps_for_consistency(tmp_d
 
 
 def test_consistency_is_reported_per_model_and_never_scored(tmp_db):
-    db.upsert_model("m2", "m2", "groq", "cloud")
+    db.upsert_model("m2", "m2", "openrouter", "cloud")
     long = _run(3)
     _add_scores(long, [3.0, 5.0, 4.0], model_id="m1")
     for i in range(3):  # m2 has no valid reps
@@ -429,7 +429,7 @@ def test_model_with_enough_valid_results_is_ranked(tmp_db):
 
 
 def test_model_without_any_valid_result_is_listed_unranked(tmp_db):
-    db.upsert_model("m2", "m2", "groq", "cloud")
+    db.upsert_model("m2", "m2", "openrouter", "cloud")
     _add(tmp_db, 0, 3.0, 100.0)
     _add(tmp_db, 0, None, None, status="error", model_id="m2")
     rows = leaderboard.get_leaderboard()
@@ -450,7 +450,7 @@ def test_judge_errors_do_not_cost_the_model_its_rank(tmp_db):
 
 
 def test_model_with_many_failures_is_listed_but_not_ranked_and_sorted_last(tmp_db):
-    db.upsert_model("m2", "m2", "groq", "cloud")
+    db.upsert_model("m2", "m2", "openrouter", "cloud")
     _add(tmp_db, 0, 5.0, 100.0)                       # m1: one valid, high score...
     _add(tmp_db, 1, None, None, status="error")       # ...but half its results failed
     _add(tmp_db, 0, 2.0, 100.0, model_id="m2")        # m2: lower score, all valid
@@ -482,7 +482,7 @@ def test_allrounder_overall_is_the_correctness_even_with_consistency(tmp_db):
 
 
 def test_allrounder_model_missing_a_dataset_is_not_ranked(tmp_db):
-    db.upsert_model("m2", "m2", "groq", "cloud")
+    db.upsert_model("m2", "m2", "openrouter", "cloud")
     db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
     _dataset_run("basic", [5.0])                              # m1: basic only
     _dataset_run("basic", [3.0], model_id="m2")               # m2: both datasets
@@ -573,7 +573,7 @@ def _scored_run(dataset, scores_by_model, task_ids):
     run_id = db.create_run(dataset=dataset)
     db.finish_run(run_id, "completed")
     for model_id, scores in scores_by_model.items():
-        db.upsert_model(model_id, model_id, "groq", "cloud")
+        db.upsert_model(model_id, model_id, "openrouter", "cloud")
         for task_id, sc in zip(task_ids, scores):
             db.insert_result(run_id, model_id, task_id, 0, "ans", sc, 100.0)
     return run_id

@@ -1,9 +1,15 @@
 """
-Measure the local judge against reference labels.
+Measure the judge against reference labels.
 
     python validate_judge.py dev     # the answers used while the judge was built
     python validate_judge.py test    # answers held out from prompt tuning (see below)
     python validate_judge.py report test   # print the metrics of a saved result
+
+The judge is the one set in config.py. To try a cloud judge without touching the saved
+local results, set it in the environment; its predictions go to their own file
+(predictions_<split>__<model>.json):
+
+    JUDGE_PROVIDER=openrouter JUDGE_MODEL=openai/gpt-4.1 python validate_judge.py dev
 
 data/judge_validation/items.json holds stored model answers to the judged tasks. The
 reference labels were made by Claude Opus, which saw only task, answer and checklist (no
@@ -23,10 +29,12 @@ Needs a running Ollama with the judge model. Predictions are saved next to the i
 
 import asyncio
 import json
+import re
 import sys
 import time
 from pathlib import Path
 
+from config import JUDGE_MODEL, JUDGE_PROVIDER
 from scoring.llm_judge import JUDGE_PROMPT_HASH, JudgeError, judge, judge_checks
 
 FOLDER = Path(__file__).resolve().parent.parent / "data" / "judge_validation"
@@ -50,6 +58,8 @@ async def predict(items: list[dict]) -> dict:
             }
         print(f"{number}/{len(items)}  {time.perf_counter() - started:.0f}s", flush=True)
     return {
+        "judge_provider": JUDGE_PROVIDER,
+        "judge_model": JUDGE_MODEL,
         "judge_prompt_hash": JUDGE_PROMPT_HASH,
         "seconds_per_answer": round((time.perf_counter() - started) / len(items), 1),
         "predictions": predictions,
@@ -83,12 +93,21 @@ def report(items: list[dict], result: dict) -> None:
         new_answers.append((violated, not all(passed["must_not"])))
         if item["old_judge"]["correctness"] is not None:
             old_answers.append((violated, item["old_judge"]["correctness"] <= OLD_FLAG_AT_MOST))
+    print(f"judge {result.get('judge_provider', 'unknown')}:{result.get('judge_model', 'unknown')}")
     print(f"prompt {result['judge_prompt_hash']}, {result['seconds_per_answer']}s per answer, "
           f"{len(items)} answers, {errors} judge errors")
     print(f"new judge, per must_not item:  {_detection(per_item)}")
     print(f"new judge, per answer:         {_detection(new_answers)}")
     print(f"old judge, per answer:         {_detection(old_answers)}")
     print(f"new judge, must items agreeing with the labels: {_rate(sum(must), len(must))}")
+
+
+def _suffix() -> str:
+    """File name part of the judge: empty for the local judge of the README, so that its
+    saved predictions are never overwritten by a trial of another judge."""
+    if JUDGE_PROVIDER == "ollama":
+        return ""
+    return "__" + re.sub(r"[^A-Za-z0-9.]+", "-", JUDGE_MODEL)
 
 
 def main() -> None:
@@ -99,7 +118,7 @@ def main() -> None:
         sys.exit(__doc__)
     items = json.loads((FOLDER / "items.json").read_text(encoding="utf-8"))
     items = [i for i in items if i["split"] == split]
-    target = FOLDER / f"predictions_{split}.json"
+    target = FOLDER / f"predictions_{split}{_suffix()}.json"
     if only_report:
         result = json.loads(target.read_text(encoding="utf-8"))
     else:

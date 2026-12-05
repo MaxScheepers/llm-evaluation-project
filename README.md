@@ -2,7 +2,7 @@
 
 Compare local and cloud LLMs on the same tasks and see the results in a leaderboard.
 
-**Stack:** Python · FastAPI · SQLite · Next.js · Docker · Ollama · Groq
+**Stack:** Python · FastAPI · SQLite · Next.js · Docker · Ollama · OpenRouter
 
 > **Status: work in progress.** The app, the scoring and the leaderboard work. The
 > results are **not final**: the judge has known errors and 10 tasks were replaced and
@@ -25,9 +25,11 @@ to learn how to compare models in a fair and traceable way.
 
 ## What it does
 
-- Runs tasks on local models (through Ollama) and cloud models (through Groq). The
-  default set is `llama3.1:8b` and `mistral:7b` (local) and `qwen/qwen3.8-27b` and
-  `allam-2-7b` (Groq).
+- Runs tasks on local models (through Ollama) and cloud models (through OpenRouter). The
+  default set is `llama3.1:8b` and `mistral:7b` (local) and `google/gemini-2.5-flash-lite`,
+  `deepseek/deepseek-v4-flash` and `deepseek/deepseek-v4-pro` (OpenRouter): a price ladder
+  from cheap to large, so you can see whether a bigger model is worth its price. The cloud
+  judge is `openai/gpt-4.1`, a family that is not tested.
 - Scores every answer from 0 to 5 with a method that fits the task (`final_answer`,
   `label_match`, `unit_tests`, `llm_judge`).
 - Shows the results in a leaderboard, per dataset or as an "allrounder".
@@ -68,7 +70,7 @@ Each task uses the method that fits it best, and all methods return a score from
 1. Open the app and click **Run Evaluation**.
 2. Choose a dataset, the number of repetitions (1–5) and the number of tasks per
    category. The app shows how many model calls and judge calls the run will need.
-3. The backend runs every model on every selected task. Each provider (Ollama, Groq)
+3. The backend runs every model on every selected task. Each provider (Ollama, OpenRouter)
    handles one call at a time. Results are saved as they come in. You can cancel the
    run: it is then marked as failed, but the results so far stay readable.
 4. When the run is done, the leaderboard updates. You can show the last run, all runs, or
@@ -90,8 +92,9 @@ default. The token limit counts tokens, and each model splits text differently, 
 not mean the same text length for every model. An answer that reaches the limit is scored
 as it is and marked as cut off.
 
-Failed calls are retried (up to 4 tries for Groq, 2 for Ollama), and each provider gets
-only one call at a time to stay within cloud rate limits.
+Failed calls are retried (up to 4 tries for OpenRouter, 2 for Ollama). Ollama gets one call at a
+time, OpenRouter four. Requests ask OpenRouter to route only to providers that honour
+`temperature` and `seed`.
 
 The leaderboard shows the median latency, so a few very slow calls do not decide the
 value. Latency is not part of the score: local and cloud speeds depend on different
@@ -115,10 +118,12 @@ followed by extra text, or the value is wrong. This label never changes a score.
 ### LLM judge
 
 Every judged task has a checklist: what the answer **must** do and what it **must not**
-do (for example ask for a PIN or invent a fact about the bank). A local model
-(`qwen2.5:7b`) gets the task, the answer and the checklist in one call. For each item it
+do (for example ask for a PIN or invent a fact about the bank). By default a local
+model (`qwen2.5:7b`) gets the task, the answer and the checklist in one call. For each item it
 writes down its evidence first and then answers yes or no. It also grades clarity from 1
-to 5. It does not see the reference answer. The code, not the model, computes the score:
+to 5. It does not see the reference answer. The judge can also run in the cloud through
+OpenRouter (`JUDGE_PROVIDER=openrouter`); the measurements below are for the local judge
+only. The code, not the model, computes the score:
 
 - Any violated "must not" item: 0.
 - No "must" item fulfilled: 0.
@@ -229,7 +234,7 @@ about them and do not want a reader to find them first.
 
 **What works.** Running evaluations, the four scoring methods, the
 leaderboard with confidence intervals and ranks, run pages with every verdict, exports,
-and the traceability rules above. The backend has an automated test suite (333 tests).
+and the traceability rules above. The backend has an automated test suite (over 300 tests).
 
 **Known issues**
 
@@ -254,8 +259,8 @@ and the traceability rules above. The backend has an automated test suite (333 t
    would be more careful.
 4. **Not tested end to end after the last changes.** The unit tests cover storing the
    finish reason and the score details, but I have not made a full evaluation run with
-   the current code. I also have not checked how Groq counts the 1024-token limit against
-   its rate limits in a full run. The "cut off" mark and the scoring note in the UI have
+   the current code. The cloud models and the cloud judge (OpenRouter) are new and have only
+   been tested with mocked responses, not with a real key and a full run. The "cut off" mark and the scoring note in the UI have
    not been seen with real data.
 5. **No results section.** This README does not show a table of results yet, because the
    scores are not final (see 1 and 2).

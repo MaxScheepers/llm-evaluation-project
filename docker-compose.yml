@@ -12,7 +12,7 @@ services:
       # 127.0.0.1 only: the API has no login, so nothing else in the network may reach it.
       - "127.0.0.1:8000:8000"   # host address:host port:container port
     env_file:
-      - path: .env         # provides GROQ_API_KEY
+      - path: .env         # provides OPENROUTER_API_KEY
         required: false    # no error if .env does not exist yet (fresh clone)
     environment:
       # host.docker.internal points to the host, so the container can reach the Ollama

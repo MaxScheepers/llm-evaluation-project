@@ -20,7 +20,7 @@ class FakeModel:
 
     def __init__(self, model_id):
         self.model_id = model_id
-        self.provider = "groq"
+        self.provider = "openrouter"
 
     async def generate(self, prompt):
         return ModelResponse(text="answer", latency_ms=1.0)
@@ -74,7 +74,7 @@ def _ids(per_model):
 
 def _fake_run(task_ids, status="completed", scoring_version=SCORING_VERSION, dataset="main"):
     """A run with one result per task id, stored directly."""
-    db.upsert_model("m1", "m1", "groq", "cloud")
+    db.upsert_model("m1", "m1", "openrouter", "cloud")
     evaluator.sync_tasks()
     run_id = db.create_run(dataset=dataset, scoring_version=scoring_version)
     for tid in task_ids:

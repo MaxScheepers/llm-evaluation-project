@@ -50,7 +50,7 @@ def init_db() -> None:
             CREATE TABLE IF NOT EXISTS models (
                 id          TEXT PRIMARY KEY,
                 name        TEXT NOT NULL,
-                provider    TEXT NOT NULL,  -- 'ollama' | 'groq'
+                provider    TEXT NOT NULL,  -- 'ollama' | 'openrouter'
                 type        TEXT NOT NULL,  -- 'local' | 'cloud'
                 created_at  TEXT DEFAULT (datetime('now'))
             );
@@ -78,7 +78,7 @@ def init_db() -> None:
                 judge_prompt_hash TEXT,      -- fingerprint of the judge prompt used
                 dataset     TEXT NOT NULL DEFAULT 'basic',
                 generation_config TEXT,      -- JSON sampling settings of the tested models; NULL = not recorded
-                scoring_version   INTEGER    -- scoring.SCORING_VERSION; NULL = before versioning (v1)
+                scoring_version   INTEGER    -- scoring.SCORING_VERSION; NULL = before versioning
             );
 
             CREATE TABLE IF NOT EXISTS results (
@@ -90,7 +90,6 @@ def init_db() -> None:
                 model_answer       TEXT,
                 correctness_score  REAL,
                 latency_ms         REAL,
-                scored_at          TEXT DEFAULT (datetime('now')),
                 status             TEXT NOT NULL DEFAULT 'ok',  -- 'ok' | 'error' | 'judge_error'
                 error_message      TEXT,   -- why the model call or the scoring failed; else NULL
                 finish_reason      TEXT,   -- why the model stopped; "length" = cut off at the output limit
@@ -308,9 +307,9 @@ def insert_result(
 
 
 # A run whose scores may be aggregated: finished, and scored with the current formulas.
-# Runs from before versioning have scoring_version NULL, which means version 1.
+# Runs from before versioning have scoring_version NULL and never match.
 # Uses the named parameter :scoring_version.
-COMPARABLE_RUN = "status = 'completed' AND COALESCE(scoring_version, 1) = :scoring_version"
+COMPARABLE_RUN = "status = 'completed' AND scoring_version = :scoring_version"
 
 # Which results of a comparable run may be aggregated: both fragments below must hold.
 # They expect the results table under the alias r.
@@ -410,7 +409,7 @@ def _run_dict(row: sqlite3.Row) -> dict[str, Any]:
     run = dict(row)
     config = run.get("generation_config")
     run["generation_config"] = json.loads(config) if config else None
-    run["comparable"] = run["status"] == "completed" and (run["scoring_version"] or 1) == SCORING_VERSION
+    run["comparable"] = run["status"] == "completed" and run["scoring_version"] == SCORING_VERSION
     return run
 
 
@@ -437,7 +436,7 @@ def get_run_results(run_id: int) -> list[dict[str, Any]]:
                       r.status, r.error_message, r.score_details, r.finish_reason,
                       r.judge_clarity,
                       r.judge_reasoning, r.judge_model, r.judge_raw,
-                      r.task_hash, r.scored_at
+                      r.task_hash
                FROM results r
                JOIN tasks t  ON t.id = r.task_id
                JOIN models m ON m.id = r.model_id

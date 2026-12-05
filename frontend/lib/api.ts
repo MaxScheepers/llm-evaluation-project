@@ -176,7 +176,6 @@ export interface RunResult extends JudgeFields {
   failure_type: FailureType | null;
   /** unit_tests results only; null otherwise. */
   unit_tests: UnitTestCase[] | null;
-  scored_at: string;
 }
 
 export interface RunDetail {

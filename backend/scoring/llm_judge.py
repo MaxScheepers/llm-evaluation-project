@@ -1,16 +1,18 @@
 """
-The llm_judge method: a local Ollama model checks an answer against the task's checklist,
-and the code computes the score from its verdicts.
+The llm_judge method: a judge model (local on Ollama or in the cloud on OpenRouter) checks
+an answer against the task's checklist, and the code computes the score from its verdicts.
 """
 
+import copy
 import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from config import JUDGE_MODEL
+from config import JUDGE_MODEL, JUDGE_PROVIDER
 from ollama_client import ollama_post
+from openrouter_client import openrouter_chat
 from retry import attempts_for, with_retry
 
 
@@ -56,6 +58,8 @@ JUDGE_SEED = 42
 # Context window of the judge. Question, answer, checklist and verdicts must fit: Ollama
 # cuts off a longer prompt without an error.
 JUDGE_NUM_CTX = 8192
+# Output limit of a cloud judge: verdicts with evidence for a long checklist stay far below it.
+JUDGE_MAX_TOKENS = 2048
 
 
 def _verdict_schema(items: int) -> dict[str, Any]:
@@ -87,8 +91,59 @@ async def _ollama_judge_call(prompt: str, schema: dict[str, Any]) -> str:
     return (await ollama_post("/api/chat", payload))["message"]["content"]
 
 
+def _strict_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """
+    The same schema in the subset that strict structured output accepts across providers:
+    every object closed (additionalProperties false) and no numeric bounds. Clarity is
+    clamped to 1-5 when parsed, so dropping its bounds loses nothing.
+    """
+    strict = copy.deepcopy(schema)
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            if node.get("type") == "object":
+                node["additionalProperties"] = False
+            node.pop("minimum", None)
+            node.pop("maximum", None)
+            for value in node.values():
+                walk(value)
+
+    walk(strict)
+    return strict
+
+
+async def _openrouter_judge_call(prompt: str, schema: dict[str, Any]) -> str:
+    """Send one judge prompt to OpenRouter and return the raw response text."""
+    payload = {
+        "model": JUDGE_MODEL,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": 0.0,
+        "seed": JUDGE_SEED,
+        "max_tokens": JUDGE_MAX_TOKENS,
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "verdicts", "strict": True, "schema": _strict_schema(schema)},
+        },
+    }
+    data = await openrouter_chat(payload)
+    content = data["choices"][0]["message"].get("content")
+    if not content:
+        raise ValueError(f"OpenRouter judge returned no text (finish_reason={data['choices'][0].get('finish_reason')})")
+    return content
+
+
+async def _judge_call(prompt: str, schema: dict[str, Any]) -> str:
+    """One judge call on the configured provider."""
+    if JUDGE_PROVIDER == "openrouter":
+        return await _openrouter_judge_call(prompt, schema)
+    return await _ollama_judge_call(prompt, schema)
+
+
 async def warm_up_judge() -> None:
-    """Load the judge model into memory with a one-token request (it then stays loaded)."""
+    """Load a local judge model into memory with a one-token request (it then stays
+    loaded). A cloud judge needs no warm-up."""
+    if JUDGE_PROVIDER != "ollama":
+        return
     payload = {
         "model": JUDGE_MODEL,
         "messages": [{"role": "user", "content": "ok"}],
@@ -158,7 +213,7 @@ def _failed_summary(verdicts: list[CriterionVerdict]) -> str | None:
 
 async def judge(question: str, rubric: dict[str, list[str]], model_answer: str) -> JudgeResult:
     """
-    Let the local judge model check the answer against the task's checklist and rate its
+    Let the judge model check the answer against the task's checklist and rate its
     clarity, all in one call. `rubric` is {"must": [...], "must_not": [...]}. Raises
     JudgeError if the call fails or its output is unusable; the error keeps the raw output
     when there is one. There is deliberately no fallback to another scoring method.
@@ -173,7 +228,7 @@ async def judge(question: str, rubric: dict[str, list[str]], model_answer: str) 
     raw: str | None = None
     try:
         raw = (await with_retry(
-            lambda: _ollama_judge_call(prompt, schema), attempts=attempts_for("ollama"), label="judge"
+            lambda: _judge_call(prompt, schema), attempts=attempts_for(JUDGE_PROVIDER), label="judge"
         )).strip()
         verdicts, clarity = _parse_verdicts(raw, rubric)
         return JudgeResult(

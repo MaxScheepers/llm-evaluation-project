@@ -10,7 +10,7 @@ The stack has three parts:
 | Backend | FastAPI app and SQLite database | Docker container | http://localhost:8000 |
 | Ollama | Runs the local models and the judge model | Directly on your machine | http://localhost:11434 |
 
-Cloud models (Groq) are optional. Everything else runs locally.
+Cloud models (OpenRouter) are optional. Everything else runs locally.
 
 > **Platform:** The setup is written and tested on macOS. On Linux, start Docker yourself (`just start`
 > uses `open -a Docker` only when Docker is not running). The container reaches Ollama through
@@ -58,9 +58,10 @@ Open `.env` and set your keys:
 
 | Variable | Required | Meaning |
 |----------|----------|---------|
-| `GROQ_API_KEY` | No | Enables the Groq cloud models. Without it, they are skipped and only the local models run. Get a free key at [console.groq.com](https://console.groq.com/keys). |
+| `OPENROUTER_API_KEY` | No | Enables the cloud models (and a cloud judge) through [OpenRouter](https://openrouter.ai/keys). Without it, they are skipped and only the local models run. OpenRouter is pay-as-you-go: set a credit limit on the key in its dashboard. |
 | `OLLAMA_BASE_URL` | No | Only if Ollama runs on another host or port. Inside Docker this value is ignored: `docker-compose.yml` sets `OLLAMA_BASE_URL` to `http://host.docker.internal:11434` itself, and that setting wins. To change it for the containers, edit `docker-compose.yml`. |
-| `JUDGE_MODEL` | No | The Ollama model that grades answers. Default: `qwen2.5:7b`. Do not set it to a tested model: the app does not check this. After a change, "Last Run" and "All Runs" leave out judged results of the previous judge. |
+| `JUDGE_PROVIDER` | No | Where the judge runs: `ollama` (default) or `openrouter`. A cloud judge needs `OPENROUTER_API_KEY`. |
+| `JUDGE_MODEL` | No | The model that grades answers. Default: `qwen2.5:7b` for `ollama`, `openai/gpt-4.1` for `openrouter`. Use a model from a family that is not tested, and not a tested model itself: the app does not check this. After a change, "Last Run" and "All Runs" leave out judged results of the previous judge. |
 
 The file `.env` is listed in `.gitignore`. Never commit it.
 
@@ -84,12 +85,15 @@ Which models are tested:
 |-------|----------|-------|
 | `llama3.1:8b` | Ollama (local) | `ollama pull` |
 | `mistral:7b` | Ollama (local) | `ollama pull` |
-| `qwen/qwen3.8-27b` | Groq (cloud) | `GROQ_API_KEY` |
-| `allam-2-7b` | Groq (cloud) | `GROQ_API_KEY` |
+| `google/gemini-2.5-flash-lite` | OpenRouter (cloud) | `OPENROUTER_API_KEY` |
+| `deepseek/deepseek-v4-flash` | OpenRouter (cloud) | `OPENROUTER_API_KEY` |
+| `deepseek/deepseek-v4-pro` | OpenRouter (cloud) | `OPENROUTER_API_KEY` |
 
-The model list is defined in `backend/config.py` (`OLLAMA_MODELS` and `GROQ_MODELS`), next to the
-other backend settings. Groq retires models from time to time, so check the IDs against Groq's model
-list if a Groq model fails.
+The model list is defined in `backend/config.py` (`OLLAMA_MODELS` and `OPENROUTER_MODELS`), next to the
+other backend settings. Providers retire models from time to time, so check the IDs against
+[OpenRouter's model list](https://openrouter.ai/api/v1/models) if a cloud model fails. Take models that
+accept `temperature` and `seed`: reasoning models do not, and their thinking tokens use up the output
+limit. Requests ask OpenRouter to route only to providers that honour every parameter.
 
 > If an Ollama model is missing, the run does not skip it. Each task of that model is stored as an
 > error and does not count in the statistics. Pull the models first.
@@ -219,7 +223,7 @@ Scoring methods (all give a score from 0 to 5):
 |--------|---------------|
 | `final_answer` | The last line of the answer must be `Answer: <value>` (ask for it in the prompt). 5 if the value equals the reference, else 0. Numbers are compared as numbers (`4` equals `4.00`, sign and decimal point count). Alternatives with `\|` (for example `8\|eight`). |
 | `label_match` | 5 only if the whole answer is one of the allowed labels (`\|`-separated), else 0. For classification. |
-| `llm_judge` | A local Ollama model checks the `must` and `must_not` items and rates clarity in one call; the code computes the score (see the [README](README.md#llm-judge)). It does not see the reference answer. |
+| `llm_judge` | A judge model (local on Ollama or in the cloud on OpenRouter) checks the `must` and `must_not` items and rates clarity in one call; the code computes the score (see the [README](README.md#llm-judge)). It does not see the reference answer. |
 | `unit_tests` | For code tasks: the model's code runs against the task's `tests`. Score = passed asserts / total × 5. It runs in a separate Python process (isolated mode, empty environment, 5 s timeout). This limits damage from broken code but is not a full sandbox. |
 
 The backend reads the dataset files on every request and syncs them into the database at startup. If
@@ -256,7 +260,7 @@ To compare the judge with the reference labels in `data/judge_validation/` (see 
 
 ```bash
 python validate_judge.py report test   # metrics of the saved predictions
-python validate_judge.py test          # ask the judge again: needs Ollama, takes about 35 minutes
+python validate_judge.py test          # ask the judge again: needs the judge (Ollama, or OpenRouter with JUDGE_PROVIDER=openrouter)
 ```
 
 The second command overwrites the saved predictions.
@@ -275,12 +279,12 @@ Install them: `brew install tilt just`.
 Ollama is not running or the model is not pulled. Check `ollama list` and `ollama serve`. From the
 container side, check that `http://host.docker.internal:11434` is reachable.
 
-**Groq models do not take part in a run**
-`GROQ_API_KEY` is missing or empty in `.env`, so they are left out of the estimate and the leaderboard. Restart the stack after changing `.env`
+**Cloud models do not take part in a run**
+`OPENROUTER_API_KEY` is missing or empty in `.env`, so they are left out of the estimate and the leaderboard. Restart the stack after changing `.env`
 (`just stop`, then `just start`).
 
 **All judged tasks end as `judge_error`**
-The judge model is not available. Run `ollama pull qwen2.5:7b` (or the model you set in `JUDGE_MODEL`).
+The judge model is not available. For a local judge, run `ollama pull qwen2.5:7b` (or the model you set in `JUDGE_MODEL`). For a cloud judge, check `OPENROUTER_API_KEY`, the credit balance and the model ID.
 
 **Backend does not start after editing a dataset**
 Read the backend log (`just logs`). For a missing key, duplicate id or similar, the message names the

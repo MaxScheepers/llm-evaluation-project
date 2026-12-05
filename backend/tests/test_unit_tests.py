@@ -188,8 +188,8 @@ def test_files_stay_in_the_temp_dir_and_it_is_removed(monkeypatch, tmp_path):
 
 
 def test_child_gets_no_environment(monkeypatch):
-    monkeypatch.setenv("GROQ_API_KEY", "secret-key")
-    tests = ["import os; assert 'GROQ_API_KEY' not in os.environ", "import os; assert 'PATH' not in os.environ"]
+    monkeypatch.setenv("OPENROUTER_API_KEY", "secret-key")
+    tests = ["import os; assert 'OPENROUTER_API_KEY' not in os.environ", "import os; assert 'PATH' not in os.environ"]
     assert _run("x = 1\n", tests).score == 5.0
 
 
@@ -291,7 +291,7 @@ def test_tests_round_trip_through_the_database(tmp_db):
 def test_changed_tests_flag_old_results_as_task_changed(tmp_db):
     task = {**_code_task(tests=["assert f() == 1"]), "dataset": "basic"}
     db.upsert_tasks([task])
-    db.upsert_model("m1", "m1", "groq", "cloud")
+    db.upsert_model("m1", "m1", "openrouter", "cloud")
     run_id = db.create_run()
     db.finish_run(run_id, "completed")
     db.insert_result(run_id, "m1", "c1", 0, "ans", 5.0, 10.0, task_hash=db.task_hash(task))
@@ -306,7 +306,7 @@ def test_evaluator_passes_tests_and_stores_the_summary_as_ok(monkeypatch):
     from models import ModelResponse
 
     class Model:
-        model_id, provider, model_type = "g", "groq", "cloud"
+        model_id, provider, model_type = "g", "openrouter", "cloud"
 
         async def generate(self, prompt):
             return ModelResponse(text=NO_EMPTY_CASE, latency_ms=5.0, finish_reason="length")
@@ -316,7 +316,7 @@ def test_evaluator_passes_tests_and_stores_the_summary_as_ok(monkeypatch):
     task = {**_code_task(tests=AVERAGE_TESTS)}
 
     async def go():
-        sems = {"groq": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
+        sems = {"openrouter": asyncio.Semaphore(1), "ollama": asyncio.Semaphore(1)}
         await evaluator._evaluate_single(Model(), task, 1, 0, sems)
 
     asyncio.run(go())

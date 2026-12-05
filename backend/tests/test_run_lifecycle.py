@@ -216,5 +216,5 @@ def test_run_plan_describes_the_run(client):
 
 
 def test_models_lists_the_registered_models(client):
-    db.upsert_model("m", "m", "groq", "cloud")
+    db.upsert_model("m", "m", "openrouter", "cloud")
     assert [(m["id"], m["type"]) for m in client.get("/models").json()] == [("m", "cloud")]

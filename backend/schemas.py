@@ -191,7 +191,6 @@ class RunResult(ResultFields):
     model_id: str
     model_name: str
     model_type: ModelType
-    scored_at: str
 
 
 class RunDetail(ApiModel):
