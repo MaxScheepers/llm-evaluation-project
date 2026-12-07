@@ -1,0 +1,10 @@
+# Same rules as backend/ruff.toml.
+line-length = 120
+target-version = "py311"
+
+[lint]
+select = ["E", "F", "I"]
+
+[lint.per-file-ignores]
+# Test data reads better on one line.
+"tests/*" = ["E501"]

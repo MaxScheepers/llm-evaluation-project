@@ -125,7 +125,9 @@ def register(server: MCPServer, backend: Backend) -> None:
         )
 
     @server.tool(annotations=READ_ONLY)
-    async def plan_run(dataset: Dataset, repetitions: Repetitions = 1, tasks_per_category: TasksPerCategory = 3) -> dict[str, Any]:
+    async def plan_run(
+        dataset: Dataset, repetitions: Repetitions = 1, tasks_per_category: TasksPerCategory = 3
+    ) -> dict[str, Any]:
         """
         What a run with these settings would do, without starting it: models, tasks,
         evaluations, judge calls, and the estimated cost in USD from earlier runs.
@@ -139,7 +141,9 @@ def register(server: MCPServer, backend: Backend) -> None:
         return {**plan, "cost_estimate": costs.estimate(plan, history)}
 
     @server.tool(annotations=STARTS_RUN)
-    async def start_run(dataset: Dataset, repetitions: Repetitions = 1, tasks_per_category: TasksPerCategory = 3) -> dict[str, Any]:
+    async def start_run(
+        dataset: Dataset, repetitions: Repetitions = 1, tasks_per_category: TasksPerCategory = 3
+    ) -> dict[str, Any]:
         """
         Start an evaluation run in the background. It calls paid cloud models: call plan_run
         with the same settings first, show the plan and cost to the user, and start only

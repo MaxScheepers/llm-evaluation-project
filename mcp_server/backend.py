@@ -37,7 +37,9 @@ class Backend:
             try:
                 response = await client.request(method, path, **kwargs)
             except httpx.TimeoutException as exc:
-                raise ToolError(f"The backend at {self.base_url} did not answer within {TIMEOUT_SECONDS:.0f} s.") from exc
+                raise ToolError(
+                    f"The backend at {self.base_url} did not answer within {TIMEOUT_SECONDS:.0f} s."
+                ) from exc
             except httpx.TransportError as exc:
                 raise ToolError(
                     f"The backend at {self.base_url} is not reachable. Start the stack with `just up`."
