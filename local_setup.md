@@ -60,8 +60,8 @@ Open `.env` and set your keys:
 |----------|----------|---------|
 | `OPENROUTER_API_KEY` | No | Enables the cloud models (and a cloud judge) through [OpenRouter](https://openrouter.ai/keys). Without it, they are skipped and only the local models run. OpenRouter is pay-as-you-go: set a credit limit on the key in its dashboard. |
 | `OLLAMA_BASE_URL` | No | Only if Ollama runs on another host or port. Inside Docker this value is ignored: `docker-compose.yml` sets `OLLAMA_BASE_URL` to `http://host.docker.internal:11434` itself, and that setting wins. To change it for the containers, edit `docker-compose.yml`. |
-| `JUDGE_PROVIDER` | No | Where the judge runs: `ollama` (default) or `openrouter`. A cloud judge needs `OPENROUTER_API_KEY`. |
-| `JUDGE_MODEL` | No | The model that grades answers. Default: `qwen2.5:7b` for `ollama`, `openai/gpt-4.1` for `openrouter`. Use a model from a family that is not tested, and not a tested model itself: the app does not check this. After a change, "Last Run" and "All Runs" leave out judged results of the previous judge. |
+| `JUDGE_PROVIDER` | No | Where the judge runs: `openrouter` or `ollama`. Default: `openrouter` when `OPENROUTER_API_KEY` is set, else `ollama` as a fallback. The local judge is less accurate and much slower, so use it only without a key. |
+| `JUDGE_MODEL` | No | The model that grades answers. Default: `qwen2.5:7b` for `ollama`, `openai/gpt-4.1` for `openrouter`. Use a model from a family that is not tested, and not a tested model itself: the app does not check this. After a change, "Last Run" and "All Datasets" leave out judged results of the previous judge. |
 
 The file `.env` is listed in `.gitignore`. Never commit it.
 
@@ -74,7 +74,7 @@ ollama serve &            # skip if Ollama is already running
 
 ollama pull llama3.1:8b   # tested model
 ollama pull mistral:7b    # tested model
-ollama pull qwen2.5:7b    # judge model (not tested itself)
+ollama pull qwen2.5:7b    # only for the local judge (fallback without an OpenRouter key)
 ```
 
 You only need to do this once. Ollama keeps the models on disk.
@@ -94,6 +94,9 @@ other backend settings. Providers retire models from time to time, so check the 
 [OpenRouter's model list](https://openrouter.ai/api/v1/models) if a cloud model fails. Take models that
 accept `temperature` and `seed`: reasoning models do not, and their thinking tokens use up the output
 limit. Requests ask OpenRouter to route only to providers that honour every parameter.
+Only the models in this list appear in the app. A model removed from it keeps its results in the
+database, but the leaderboard, the model pages and the task averages leave it out from the next
+backend start on; adding it back shows it again.
 
 > If an Ollama model is missing, the run does not skip it. Each task of that model is stored as an
 > error and does not count in the statistics. Pull the models first.
@@ -153,6 +156,7 @@ Stop everything with `Ctrl+C` in the terminal, then run `just stop` to remove th
 | `just logs` | Follows the backend logs |
 | `just frontend` | Stops the frontend container and runs the frontend on your machine with hot reload (`npm ci` and `npm run dev`) |
 | `just ps` | Shows the running containers |
+| `just rescore <run id>` | Scores the judge errors of a run again from the stored answers (only the judge is called) |
 
 Run `just` without arguments to list them.
 
@@ -181,14 +185,17 @@ The frontend talks to the backend at `http://localhost:8000` (`NEXT_PUBLIC_API_U
 Notes:
 
 - A start with few repetitions and tasks is quick. Try 1 repetition and 2 tasks first.
-- Judged tasks take the longest: the judge needed about 19 seconds per answer on the machine used
-  for development. Keep the computer awake during a long run.
-- All models run with temperature 0, a fixed seed and at most 1024 output tokens
+- Judged tasks take the longest. The cloud judge needs about 2 seconds per answer, the local judge
+  about 19 seconds on the machine used for development. Keep the computer awake during a long run.
+- All models run with temperature 0, a fixed seed, at most 1024 output tokens and no reasoning
   (`GENERATION_CONFIG` in `backend/config.py`), so repetitions mostly repeat the same answer. From 3 repetitions the UI shows consistency (the spread across repetitions) as a determinism
   check. It never changes the score.
 - With fewer tasks per category than the dataset has, each run picks the tasks that have been
   evaluated in the fewest completed runs of that dataset, so repeated small runs rotate through it.
 - Only one run can be active at a time. You can cancel a running evaluation in the UI.
+- A cloud judge runs at most 2 calls at a time and retries rate limits (HTTP 429) for about a
+  minute. At the end of a run the judge scores the answers it failed on once more, from the stored
+  answers; no model is called again. For an older run use `just rescore <run id>`.
 - Results are stored in `results/eval.db` (SQLite). The folder is mounted into the container, so the
   data survives rebuilds. The file is not tracked by git. The UI has a button to reset all results.
 
@@ -223,8 +230,11 @@ Scoring methods (all give a score from 0 to 5):
 |--------|---------------|
 | `final_answer` | The last line of the answer must be `Answer: <value>` (ask for it in the prompt). 5 if the value equals the reference, else 0. Numbers are compared as numbers (`4` equals `4.00`, sign and decimal point count). Alternatives with `\|` (for example `8\|eight`). |
 | `label_match` | 5 only if the whole answer is one of the allowed labels (`\|`-separated), else 0. For classification. |
-| `llm_judge` | A judge model (local on Ollama or in the cloud on OpenRouter) checks the `must` and `must_not` items and rates clarity in one call; the code computes the score (see the [README](README.md#llm-judge)). It does not see the reference answer. |
+| `llm_judge` | A judge model (local on Ollama or in the cloud on OpenRouter) checks the `must` and `must_not` items in one call; the code computes the score (see the [README](README.md#llm-judge)). It does not see the reference answer. |
 | `unit_tests` | For code tasks: the model's code runs against the task's `tests`. Score = passed asserts / total × 5. It runs in a separate Python process (isolated mode, empty environment, 5 s timeout). This limits damage from broken code but is not a full sandbox. |
+
+An empty answer scores 0 with every method and every provider. Other failed model calls (timeouts,
+provider errors after all retries) are stored as errors and do not count for that model.
 
 The backend reads the dataset files on every request and syncs them into the database at startup. If
 a file is invalid (missing key, unknown `scoring_method`, duplicate id, `label_match` without a
@@ -232,7 +242,7 @@ label, `unit_tests` without a valid `tests` list, `llm_judge` without a valid ch
 does not start up and logs the reason.
 
 If you edit or remove a task after runs exist, the old results stay in the database. "Last Run" and
-"All Runs" leave them out, and a single run still shows them. The database learns about a changed
+"All Datasets" leave them out, and a single run still shows them. The database learns about a changed
 dataset when the backend starts or a run starts, so restart the backend (`just restart`) after an
 edit.
 
@@ -247,7 +257,7 @@ The tests run on your machine, not in Docker. Use a virtual environment:
 
 ```bash
 cd backend
-python3.11 -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 python -m pytest -q
@@ -256,7 +266,7 @@ python -m pytest -q
 `requirements-dev.txt` includes `requirements.txt`. The tests need no Ollama and no API key.
 
 To compare the judge with the reference labels in `data/judge_validation/` (see the
-[README](README.md#how-good-is-the-judge)), stay in `backend/`:
+[README](README.md#limitations)), stay in `backend/`:
 
 ```bash
 python validate_judge.py report test   # metrics of the saved predictions

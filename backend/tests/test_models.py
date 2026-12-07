@@ -36,6 +36,13 @@ def test_key_adds_the_openrouter_models(monkeypatch):
     assert all(f"openrouter-{name}" in ids for name in config.OPENROUTER_MODELS)
 
 
+def test_configured_ids_match_the_built_models_and_need_no_key(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    built = [m.model_id for m in models.build_default_models()]
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    assert models.configured_model_ids() == built
+
+
 def test_constructor_failure_skips_the_model_without_raising(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
 
@@ -117,6 +124,7 @@ def test_openrouter_sends_the_shared_generation_config(monkeypatch):
     assert sent["temperature"] == models.GENERATION_CONFIG["temperature"]
     assert sent["seed"] == models.GENERATION_CONFIG["seed"]
     assert sent["max_tokens"] == models.GENERATION_CONFIG["max_output_tokens"]
+    assert sent["reasoning"] == {"enabled": False}
 
 
 def test_openrouter_answer_without_content_raises_a_clear_error(monkeypatch):
@@ -129,3 +137,33 @@ def test_openrouter_answer_without_content_raises_a_clear_error(monkeypatch):
     monkeypatch.setattr(models, "openrouter_chat", chat)
     with pytest.raises(ValueError, match="no text content.*length"):
         asyncio.run(model.generate("p"))
+
+
+def test_an_empty_ollama_answer_raises_like_an_empty_openrouter_answer(monkeypatch):
+    async def post(path, payload, base_url):
+        return {"response": "  ", "done_reason": "stop", "prompt_eval_count": 7, "eval_count": 1}
+
+    monkeypatch.setattr(models, "ollama_post", post)
+    with pytest.raises(models.EmptyAnswerError, match="no text") as caught:
+        asyncio.run(models.OllamaModel("llama3.1:8b").generate("p"))
+    assert caught.value.finish_reason == "stop" and caught.value.latency_ms is not None
+    assert caught.value.usage == {"prompt_tokens": 7, "completion_tokens": 1}
+
+
+def test_a_whitespace_only_openrouter_answer_counts_as_empty(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    model = models.OpenRouterModel("openai/gpt-4.1-nano")
+
+    async def chat(payload):
+        return {"choices": [{"message": {"content": "\n "}, "finish_reason": "stop"}]}
+
+    monkeypatch.setattr(models, "openrouter_chat", chat)
+    with pytest.raises(models.EmptyAnswerError):
+        asyncio.run(model.generate("p"))
+
+
+def test_the_cloud_judge_is_the_default_and_the_local_one_the_fallback():
+    assert config.default_judge_provider({"OPENROUTER_API_KEY": "k"}) == "openrouter"
+    assert config.default_judge_provider({"OPENROUTER_API_KEY": ""}) == "ollama"
+    assert config.default_judge_provider({}) == "ollama"
+    assert config.default_judge_provider({"OPENROUTER_API_KEY": "k", "JUDGE_PROVIDER": "ollama"}) == "ollama"

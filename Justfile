@@ -39,6 +39,10 @@ rebuild:
 restart:
     docker compose restart backend
 
+# Score the judge errors of a run again from the stored answers (only the judge is called)
+rescore run:
+    docker compose exec backend python rescore.py {{run}}
+
 # Follow backend logs directly in terminal (open in a second terminal alongside just start)
 logs:
     docker compose logs -f backend

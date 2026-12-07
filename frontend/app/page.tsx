@@ -5,7 +5,7 @@ import { api, errorText, ExcludedResults, ModelRow, Run } from "@/lib/api";
 import { useView } from "@/lib/useView";
 import ViewControls from "@/components/ViewControls";
 import LeaderboardChart from "@/components/LeaderboardChart";
-import CostChart from "@/components/CostChart";
+import ScoreHeatmap from "@/components/ScoreHeatmap";
 import LeaderboardTable from "@/components/LeaderboardTable";
 import RunButton from "@/components/RunButton";
 import { LoadError } from "@/components/ui";
@@ -15,7 +15,7 @@ const plural = (n: number) => `${n} rep${n === 1 ? "" : "s"}`;
 /** One line under the controls: which data the table is built from. */
 function describeView(view: ReturnType<typeof useView>[0], runs: Run[]): string {
   if (view.dataset === null) {
-    if (view.scope === "all") return "Allrounder: all runs of every dataset, datasets weighted equally";
+    if (view.scope === "all") return "All datasets: every run of every dataset, each dataset weighted equally";
     const last = runs.find((r) => r.comparable); // the run list is newest first
     return last ? `Run #${last.id} · ${last.dataset} · ${plural(last.repetitions)}` : "No comparable run yet";
   }
@@ -29,7 +29,7 @@ function describeView(view: ReturnType<typeof useView>[0], runs: Run[]): string 
   return "All runs of this dataset combined";
 }
 
-/** Says what "Last Run" / "All Runs" left out, or null if nothing. */
+/** Says what "Last Run" / "All Datasets" left out, or null if nothing. */
 function describeExcluded(excluded: ExcludedResults | null): string | null {
   if (!excluded) return null;
   const { task_changed, judge_changed } = excluded;
@@ -43,7 +43,7 @@ function describeExcluded(excluded: ExcludedResults | null): string | null {
 }
 
 /**
- * Text for an empty table. "Last Run" and "All Runs" only count runs scored with the current
+ * Text for an empty table. "Last Run" and "All Datasets" only count runs scored with the current
  * formulas, so after a scoring change older runs vanish from them; say so instead of
  * suggesting there is no data at all.
  */
@@ -172,8 +172,6 @@ function Leaderboard() {
         <LoadError message={loadError} />
       ) : (
         <>
-          {data.length > 0 && <LeaderboardChart data={data} />}
-          <CostChart data={data} />
           <LeaderboardTable
             data={data}
             view={view}
@@ -181,6 +179,8 @@ function Leaderboard() {
             onReset={handleReset}
             emptyMessage={emptyMessage(view, runs, excluded ? excluded.task_changed + excluded.judge_changed : 0)}
           />
+          {data.length > 0 && <LeaderboardChart data={data} />}
+          <ScoreHeatmap data={data} byDataset={view.dataset === null && view.scope === "all"} />
         </>
       )}
     </div>

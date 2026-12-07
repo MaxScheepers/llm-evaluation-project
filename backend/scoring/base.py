@@ -15,13 +15,16 @@ if TYPE_CHECKING:  # only for the annotations: both modules import from this one
 CLIP_CHARS = 200
 
 
-# Why a final_answer or label_match result lost points:
+# Why a result lost points:
 #   missing_line  the reply does not end with an "Answer: <value>" line (final_answer only)
 #   extra_text    the answer line (label_match: the reply) says more than the value
 #   wrong_value   the format is right, the value is not
-# The first two are format failures: they score 3 with the right value and 0 otherwise.
-FailureType = Literal["missing_line", "extra_text", "wrong_value"]
-FORMAT_FAILURES = ("missing_line", "extra_text")
+#   empty_answer  the model returned no text at all (any method; scored 0 by the evaluator)
+# missing_line and extra_text are format failures the judge can still read: they score 3
+# with the right value and 0 otherwise. An empty answer misses the format too.
+FailureType = Literal["missing_line", "extra_text", "wrong_value", "empty_answer"]
+READABLE_FORMAT_FAILURES = ("missing_line", "extra_text")
+FORMAT_FAILURES = (*READABLE_FORMAT_FAILURES, "empty_answer")
 
 
 @dataclass

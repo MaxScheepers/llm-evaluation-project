@@ -44,3 +44,14 @@ export function formatDuration(start: string, end: string | null): string {
   if (Number.isNaN(seconds)) return "–";
   return seconds >= 60 ? `${Math.floor(seconds / 60)} min ${seconds % 60} s` : `${seconds} s`;
 }
+
+/** Model ids carry the provider as a prefix ("openrouter-google/…", "ollama-…"); charts only need the model. */
+export function shortModelName(name: string): string {
+  return name.replace(/^openrouter-[^/]*\//, "").replace(/^ollama-/, "");
+}
+
+/** "case_handover" → "Case handover". */
+export function categoryLabel(category: string): string {
+  const words = category.replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from config import JUDGE_MODEL, JUDGE_PROVIDER
+from config import JUDGE_MODEL, JUDGE_PROVIDER, JUDGE_SLOT
 from ollama_client import ollama_post
 from openrouter_client import openrouter_chat, usage_of
 from retry import attempts_for, with_retry
@@ -238,7 +238,7 @@ async def judge(question: str, rubric: dict[str, list[str]], model_answer: str) 
     _call_costs.set(costs)
     try:
         raw = (await with_retry(
-            lambda: _judge_call(prompt, schema), attempts=attempts_for(JUDGE_PROVIDER), label="judge"
+            lambda: _judge_call(prompt, schema), attempts=attempts_for(JUDGE_SLOT), label="judge"
         )).strip()
         verdicts = _parse_verdicts(raw, rubric)
         return JudgeResult(
@@ -282,7 +282,7 @@ async def extract_answer(question: str, model_answer: str) -> Extraction:
     _call_costs.set(costs)
     try:
         raw = (await with_retry(
-            lambda: _judge_call(prompt, _EXTRACT_SCHEMA), attempts=attempts_for(JUDGE_PROVIDER), label="extract"
+            lambda: _judge_call(prompt, _EXTRACT_SCHEMA), attempts=attempts_for(JUDGE_SLOT), label="extract"
         )).strip()
         data = json.loads(raw)
         if not isinstance(data, dict) or not isinstance(data.get("committed"), bool) \

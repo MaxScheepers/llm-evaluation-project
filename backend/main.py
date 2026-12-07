@@ -31,7 +31,7 @@ import leaderboard
 import schemas
 from config import DEFAULT_REPETITIONS, DEFAULT_TASKS_PER_CATEGORY, MAX_REPETITIONS, MAX_TASKS_PER_CATEGORY
 from evaluator import UnknownDatasetError, load_datasets, load_tasks, plan_run, run_evaluation, sync_tasks
-from models import build_default_models
+from models import build_default_models, configured_model_ids
 
 logging.basicConfig(
     level=logging.INFO,
@@ -45,6 +45,7 @@ log = logging.getLogger("api")
 async def lifespan(app: FastAPI):
     db.init_db()
     sync_tasks()  # a broken dataset file (duplicate id, missing key) stops the start here
+    db.sync_models(configured_model_ids())  # models no longer in config.py are hidden
     cleaned = db.fail_stale_runs()
     if cleaned:
         log.warning("%d stale run(s) from previous session marked as failed.", cleaned)

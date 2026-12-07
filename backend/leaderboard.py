@@ -10,12 +10,20 @@ import numpy as np
 
 import database as db
 import stats
+from scoring import FORMAT_FAILURES
 
 # Consistency (std across repetitions) is only meaningful with enough repetitions.
 MIN_REPS_FOR_CONSISTENCY = 3
 
+# The failure types that count as "not in the requested format", as an SQL list.
+_FORMAT_FAILURES_SQL = ", ".join(f"'{f}'" for f in FORMAT_FAILURES)
+
 # Share of a model's results that must be valid (status 'ok') for it to be ranked.
 MIN_VALID_SHARE = 0.9
+# Max share of a model's results the judge failed on for it to be ranked. Judge errors are
+# left out of the score, and they cluster on answers that are hard to grade (long, cut off,
+# unusual), so too many of them would flatter the model.
+MAX_JUDGE_ERROR_SHARE = 0.1
 
 # "all": every comparable run together.  "last": the newest comparable run.
 # An int: exactly that run, comparable or not.
@@ -33,8 +41,11 @@ def _run_filter(scope: Scope, dataset: str | None = None) -> tuple[str, dict[str
     only runs scored with the current formulas (SCORING_VERSION): scores of different
     versions are on different scales. A run id selects that run whatever its status and
     version, so an old or failed run can still be inspected.
+
+    In every scope only models of the current configuration count (db.MODEL_IS_ACTIVE):
+    a model that left config.py would otherwise narrow the shared basis of all others.
     """
-    sql = ""
+    sql = f" AND {db.MODEL_IS_ACTIVE}"
     params = db.comparable_params()
     if dataset is not None:
         sql += " AND r.run_id IN (SELECT id FROM runs WHERE dataset = :dataset)"
@@ -110,6 +121,7 @@ def get_leaderboard(scope: Scope = "all", dataset: str | None = None) -> list[di
     ci_low/ci_high are a 95% bootstrap interval (None below stats.MIN_TASKS_FOR_CI tasks),
     rank comes from paired permutation tests: models that cannot be told apart share a
     rank. Ranked models come first, each group sorted by quality_score.
+    breakdown is the mean per category over the same tasks as quality_score.
     """
     return _without_private(_leaderboard(scope, dataset))
 
@@ -202,7 +214,7 @@ def _task_scores(scope: Scope, dataset: str | None) -> list[dict[str, Any]]:
                AVG(CASE WHEN t.scoring_method IN ('final_answer', 'label_match')
                              AND runs.scoring_version = :scoring_version
                         THEN COALESCE(json_extract(r.score_details, '$.failure_type'), '')
-                             NOT IN ('missing_line', 'extra_text')
+                             NOT IN ({_FORMAT_FAILURES_SQL})
                    END) AS format_ok
         FROM results r
         JOIN runs ON runs.id = r.run_id
@@ -263,8 +275,19 @@ def _add_scores(rows: list[dict[str, Any]], scores: list[dict[str, Any]], datase
             round(float(stats.category_mean(costs[i][used], categories[used])) * 1000, 4) if known else None
         )
         r["ci_low"], r["ci_high"], r["rank"] = _round(b["ci_low"]), _round(b["ci_high"]), b["rank"]
+        r["breakdown"] = _category_means(b["values"], categories)
         r["_samples"] = b["samples"]
         r["_tasks"] = (b["values"], categories)
+
+
+def _category_means(values: np.ndarray, categories: np.ndarray) -> dict[str, float]:
+    """Mean per category over the tasks in the model's score; categories without one are left out."""
+    means = {}
+    for category in sorted(set(categories.tolist())):
+        scored = values[(categories == category) & ~np.isnan(values)]
+        if len(scored):
+            means[category] = round(float(scored.mean()), 3)
+    return means
 
 
 def _round(value: float | None) -> float | None:
@@ -280,9 +303,13 @@ def _has_enough_valid(row: dict[str, Any]) -> bool:
     """
     A model whose answers failed too often is listed but not ranked. Its average covers
     only the tasks that worked, which may be the easy ones (survivorship bias).
-    Judge errors do not count against the model: the judge failed, not the model.
+    Judge errors do not count as the model's own failures (the judge failed, not the
+    model), but more than MAX_JUDGE_ERROR_SHARE of them also cost the rank: the answers
+    left out are likely the hard-to-grade ones.
     """
     if not row["n_valid"]:
+        return False
+    if row["n_judge_error"] / row["n_total"] > MAX_JUDGE_ERROR_SHARE:
         return False
     judged = row["n_total"] - row["n_judge_error"]
     return judged > 0 and row["n_valid"] / judged >= MIN_VALID_SHARE
@@ -355,6 +382,7 @@ def get_allrounder() -> list[dict[str, Any]]:
 
     It covers all comparable runs. A single run, the last one included, belongs to one
     dataset, so it has no allrounder.
+    breakdown holds the model's quality score per dataset.
     Consistency and cost are averaged only if the model has them in every dataset. A model
     is ranked only if it has results in every dataset and enough valid results in each.
 
@@ -364,11 +392,15 @@ def get_allrounder() -> list[dict[str, Any]]:
     bootstrap means in every dataset (stats.MIN_TASKS_FOR_CI tasks each); otherwise ci and
     rank are None and it is listed in score order without a rank number.
     """
-    boards = [rows for rows in (_leaderboard("all", d) for d in _datasets_with_results()) if rows]
+    named = [(d, rows) for d, rows in ((d, _leaderboard("all", d)) for d in _datasets_with_results()) if rows]
+    boards = [rows for _, rows in named]
     by_model: dict[str, list[dict[str, Any]]] = {}
-    for rows in boards:
+    breakdowns: dict[str, dict[str, float]] = {}
+    for dataset, rows in named:
         for row in rows:
             by_model.setdefault(row["model_id"], []).append(row)
+            if row["quality_score"] is not None:
+                breakdowns.setdefault(row["model_id"], {})[dataset] = row["quality_score"]
 
     def mean(values: list[float | None]) -> float | None:
         """Mean of the values that exist; None if there are none."""
@@ -402,6 +434,8 @@ def get_allrounder() -> list[dict[str, Any]]:
             "n_tasks_board": sum(board[0]["n_tasks_board"] for board in boards),
             "n_tasks_scored": sum(r["n_tasks_scored"] for r in rs),
             "shared_basis": all(r["shared_basis"] for r in rs),
+            # Per dataset, not per category: datasets can share category names.
+            "breakdown": breakdowns.get(model_id, {}),
         }
         result.append(row)
         samples.append(_allrounder_samples(rs, len(boards)))

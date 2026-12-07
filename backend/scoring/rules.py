@@ -9,7 +9,7 @@ compares that value: 3 if it is right although the format is not, else 0.
 import re
 from decimal import Decimal
 
-from .base import ScoredAnswer, clip
+from .base import READABLE_FORMAT_FAILURES, ScoredAnswer, clip
 
 FULL_SCORE = 5.0
 # The right value in the wrong format.
@@ -123,7 +123,7 @@ def final_answer(reference: str, model_answer: str) -> ScoredAnswer:
 
 def needs_extraction(result: ScoredAnswer) -> bool:
     """True if a rule result can only be finished with the value the judge reads."""
-    return result.failure_type in ("missing_line", "extra_text")
+    return result.failure_type in READABLE_FORMAT_FAILURES
 
 
 def _mentions(text: str, expected: str | Decimal) -> bool:

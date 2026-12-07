@@ -38,8 +38,9 @@ export default function ViewControls({ refreshKey = 0 }: { refreshKey?: number }
     if (next === "last" || next === "all") {
       setView({ dataset: null, scope: next });
     } else if (next === "dataset") {
-      // Coming from a single run, stay on its dataset.
-      const dataset = view.dataset ?? datasets[0]?.name;
+      // Coming from a single run, stay on its dataset; else the one of the newest finished run.
+      const newestDone = runs.find((r) => r.status === "completed");
+      const dataset = view.dataset ?? newestDone?.dataset ?? datasets[0]?.name;
       if (dataset !== undefined) setView({ dataset, scope: "all" });
     } else {
       // Single run starts on the newest run; a run has exactly one dataset. From the

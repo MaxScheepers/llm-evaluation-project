@@ -3,7 +3,8 @@
 import { Fragment, use, useMemo, useState } from "react";
 import Link from "next/link";
 import { api, ApiError, errorText, RunResult } from "@/lib/api";
-import { fmt, fmtUsd, formatDateTime } from "@/lib/format";
+import { categoryLabel, fmt, fmtUsd, formatDateTime } from "@/lib/format";
+import { preamblesByCategory, promptQuestion } from "@/lib/prompt";
 import { useFetch } from "@/lib/useFetch";
 import { useToggleSet } from "@/lib/useToggleSet";
 import { LoadError, SELECT } from "@/components/ui";
@@ -14,14 +15,14 @@ import TestCount from "@/components/TestCount";
 type GroupBy = "task" | "model";
 
 function Select({
-  label, value, onChange, options,
-}: { label: string; value: string; onChange: (v: string) => void; options: string[] }) {
+  label, value, onChange, options, format = (o) => o,
+}: { label: string; value: string; onChange: (v: string) => void; options: string[]; format?: (o: string) => string }) {
   return (
     <label className="flex items-center gap-2 text-xs text-gray-500">
       {label}
       <select className={SELECT} value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">All</option>
-        {options.map((o) => <option key={o} value={o}>{o}</option>)}
+        {options.map((o) => <option key={o} value={o}>{format(o)}</option>)}
       </select>
     </label>
   );
@@ -40,6 +41,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   const [open, toggle] = useToggleSet<number>();
 
   const results = useMemo(() => detail?.results ?? [], [detail]);
+  const preambles = useMemo(() => preamblesByCategory(results), [results]);
   const filtered = useMemo(
     () => results.filter(
       (r) => (!model || r.model_name === model) && (!category || r.category === category) && (!status || r.status === status),
@@ -126,7 +128,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
 
       <div className="flex flex-wrap items-center gap-4">
         <Select label="Model" value={model} onChange={setModel} options={unique((r) => r.model_name)} />
-        <Select label="Category" value={category} onChange={setCategory} options={unique((r) => r.category)} />
+        <Select label="Category" value={category} onChange={setCategory} options={unique((r) => r.category)} format={categoryLabel} />
         <Select label="Status" value={status} onChange={setStatus} options={["ok", "error", "judge_error"]} />
         <label className="flex items-center gap-2 text-xs text-gray-500">
           Group by
@@ -155,14 +157,16 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
               {groupBy === "task" ? (
                 <>
                   <span className="font-mono text-xs text-gray-400 mr-2">{key}</span>
-                  <span className="rounded-full px-2 py-0.5 text-xs bg-gray-800 text-gray-300">{items[0].category}</span>
+                  <span className="rounded-full px-2 py-0.5 text-xs bg-gray-800 text-gray-300">{categoryLabel(items[0].category)}</span>
                 </>
               ) : (
                 key
               )}
             </p>
             {groupBy === "task" && (
-              <p className="text-xs text-gray-400 mt-1 whitespace-pre-wrap break-words line-clamp-3">{items[0].prompt}</p>
+              <p className="text-xs text-gray-400 mt-1 whitespace-pre-wrap break-words line-clamp-3">
+                {promptQuestion(items[0].prompt, preambles.get(items[0].category) ?? "")}
+              </p>
             )}
           </div>
           <table className="w-full text-sm">
@@ -206,7 +210,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
                     <tr className="border-b border-gray-800">
                       <td colSpan={6} className="p-0">
                         <div className="sticky left-0 w-[100cqw]">
-                          <ResultCard r={r} showPrompt={groupBy === "model"} />
+                          <ResultCard r={r} showPrompt={groupBy === "model"} preamble={preambles.get(r.category) ?? ""} />
                         </div>
                       </td>
                     </tr>

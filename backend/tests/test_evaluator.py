@@ -374,15 +374,30 @@ def test_usage_of_the_model_call_is_stored(monkeypatch, tracker, rows):
     assert (rows[0]["prompt_tokens"], rows[0]["completion_tokens"], rows[0]["cost_usd"]) == (3, 2, 0.01)
 
 
-def test_a_billed_empty_answer_keeps_its_cost(tracker, rows):
-    error = EmptyAnswerError("no text", {"cost_usd": 0.02, "prompt_tokens": 4, "completion_tokens": 0})
+def test_an_empty_answer_scores_zero_and_keeps_its_cost(tracker, rows):
+    error = EmptyAnswerError("no text", {"cost_usd": 0.02, "prompt_tokens": 4, "completion_tokens": 0},
+                             latency_ms=12.0, finish_reason="length")
 
     async def go():
         sems = {"openrouter": asyncio.Semaphore(1)}
         await evaluator._evaluate_single(FakeModel("g", "openrouter", tracker, fail=error), TASK, 1, 0, sems)
 
     asyncio.run(go())
-    assert rows[0]["status"] == "error" and rows[0]["cost_usd"] == 0.02
+    [row] = rows
+    assert row.get("status", "ok") == "ok" and row["correctness_score"] == 0.0
+    assert (row["model_answer"], row["latency_ms"], row["finish_reason"]) == ("", 12.0, "length")
+    assert row["cost_usd"] == 0.02 and row["score_details"]["failure_type"] == "empty_answer"
+    assert tracker["calls"]["g"] == 1  # not retried: with temperature 0 it would stay empty
+
+
+def test_other_model_failures_stay_error_rows(tracker, rows):
+    async def go():
+        sems = {"openrouter": asyncio.Semaphore(1)}
+        model = FakeModel("g", "openrouter", tracker, fail=RuntimeError("provider down"))
+        await evaluator._evaluate_single(model, TASK, 1, 0, sems)
+
+    asyncio.run(go())
+    assert rows[0]["status"] == "error" and rows[0]["correctness_score"] is None
 
 
 def test_every_result_stores_the_task_hash(monkeypatch, tracker, rows):

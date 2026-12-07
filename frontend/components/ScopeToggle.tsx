@@ -17,7 +17,7 @@ interface Props {
 
 const OPTIONS: { value: ViewMode; label: string }[] = [
   { value: "last", label: "Last Run" },
-  { value: "all", label: "All Runs" },
+  { value: "all", label: "All Datasets" },
   { value: "single", label: "Single Run" },
   { value: "dataset", label: "Dataset" },
 ];

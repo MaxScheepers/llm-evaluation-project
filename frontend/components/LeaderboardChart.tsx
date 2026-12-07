@@ -11,6 +11,7 @@ import {
   YAxis,
 } from "recharts";
 import { ModelRow } from "@/lib/api";
+import { shortModelName } from "@/lib/format";
 
 interface Props {
   data: ModelRow[];
@@ -23,7 +24,7 @@ export default function LeaderboardChart({ data }: Props) {
     .map((m) => {
       const score = m.quality_score ?? 0;
       return {
-        name: m.name,
+        name: shortModelName(m.name),
         score: Number(score.toFixed(2)),
         // ErrorBar wants offsets from the bar top, not absolute bounds: [below, above].
         // null draws no whisker (fewer than 10 tasks, or no range in the allrounder).

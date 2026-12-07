@@ -1,323 +1,299 @@
 # LLM Evaluation Framework
 
-Compare local and cloud LLMs on the same tasks and see the results in a leaderboard.
+Which LLM is good enough for a customer support chatbot, and which one is worth its price?
+This app runs local and cloud models on the same support tasks, scores every answer and
+shows the results in a leaderboard.
 
-**Stack:** Python · FastAPI · SQLite · Next.js · Docker · Ollama · OpenRouter
+**Stack:** Python · FastAPI · SQLite · NumPy · Next.js · Docker · Ollama · OpenRouter
 
-> **Status: work in progress.** The app, the scoring and the leaderboard work. The
-> results are **not final**: the judge has known errors and 10 tasks were replaced and
-> not run yet. See [Current status and known issues](#current-status-and-known-issues)
-> before reading any score.
+![Leaderboard](docs/screenshots/leaderboard.png)
 
 ## Why this project
 
-There are many LLMs, and it is hard to know which one fits a specific use case. Public
-benchmarks test general skills. They do not tell you how a model handles *your* tasks,
-for example answering customer questions for a bank.
+There are many LLMs, and public benchmarks test general skills. They do not tell you how
+a model handles *your* tasks, for example answering customers of a bank. A small company
+that wants a support chatbot needs a different answer: which is the cheapest model that is
+still good enough?
 
-A second question is how to check automatically that a model did what you asked.
-Some answers are easy to check: a number, a label, code that must pass tests. Others are
-open text, where you need a reference answer and a grader.
+A second question is how to check answers automatically. Some answers are easy to check:
+a number, a label, code that must pass tests. Others are open text, where you need a
+grader.
 
 I built this project to explore both questions. You write a set of tasks for your use
-case, run several models on it, and get a score for each model. It is a proof of concept
-to learn how to compare models in a fair and traceable way.
+case, run several models on it and get a score per model, with its cost and its
+uncertainty. It is a proof of concept for comparing models in a fair and traceable way.
+
+## Results
+
+Four runs, 1,600 answers, 5 models, 3 datasets (84 tasks). Every model was asked each
+task 3 to 5 times. Ranks come from a statistical test (see
+[Honest statistics](#honest-statistics)); models that cannot be told apart share a rank.
+
+| Rank | Model | Where it runs | Quality score (0–5) | 95 % range | $ per 1000 tasks |
+|---|---|---|---|---|---|
+| 1 | `deepseek/deepseek-v4-pro` | OpenRouter | 4.66 | 4.44–4.85 | 0.44 |
+| 1 | `deepseek/deepseek-v4-flash` | OpenRouter | 4.63 | 4.38–4.87 | 0.03 |
+| 2 | `google/gemini-2.5-flash-lite` | OpenRouter | 4.26 | 3.94–4.57 | 0.07 |
+| 4 | `llama3.1:8b` | Ollama (laptop) | 3.39 | 2.98–3.74 | – |
+| 4 | `mistral:7b` | Ollama (laptop) | 3.11 | 2.69–3.50 | – |
+
+All datasets together, each dataset weighted equally. The cost is what the cloud provider
+charged for the answers. Local models have no price here: their cost depends on your
+hardware, your electricity and how well the hardware is utilised.
+
+![Scores by dataset](docs/screenshots/heatmap.png)
+
+What I learned from it:
+
+- **The cheap model is as good as the expensive one here.** DeepSeek v4 Flash and v4 Pro
+  cannot be told apart, but Flash costs about 15 times less.
+- **Easy tasks hide the differences.** On `basic` and `bank_support`, the three cloud
+  models are within about 0.3 points and share rank 1. Only the hard dataset separates them:
+  Gemini Flash-Lite drops from 4.67 (`bank_support`) to 3.44 (`bank_support_hard`).
+- **Small local models can summarise, but not calculate.** `llama3.1:8b` scores 4.64 on
+  case handovers, but both local models score 0 on fee calculations from a price list.
+  Every one of those zeros is a wrong value, not a format problem.
 
 ## What it does
 
 - Runs tasks on local models (through Ollama) and cloud models (through OpenRouter). The
-  default set is `llama3.1:8b` and `mistral:7b` (local) and `google/gemini-2.5-flash-lite`,
-  `deepseek/deepseek-v4-flash` and `deepseek/deepseek-v4-pro` (OpenRouter): a price ladder
-  from cheap to large, so you can see whether a bigger model is worth its price. The cloud
-  judge is `openai/gpt-4.1`, a family that is not tested.
-- Scores every answer from 0 to 5 with a method that fits the task (`final_answer`,
-  `label_match`, `unit_tests`, `llm_judge`).
-- Shows the results in a leaderboard, per dataset or as an "allrounder".
-- Stores every run, so you can open any run later and read each answer and its score.
+  default line-up is a price ladder: `llama3.1:8b` and `mistral:7b` (local),
+  `google/gemini-2.5-flash-lite`, `deepseek/deepseek-v4-flash` and
+  `deepseek/deepseek-v4-pro` (cloud).
+- Scores every answer from 0 to 5 with a method that fits the task.
+- Shows a leaderboard per run, per dataset or for all datasets, with cost, latency and
+  confidence ranges.
+- Stores every answer and every judge verdict, so each score can be checked by hand.
 
 ### Datasets
 
-A dataset is one JSON file with tasks. Each task has a prompt, a reference answer, a
-category and a scoring method. Code tasks also have unit tests, and judged tasks have a
-checklist. Adding a dataset means adding a file.
+A dataset is one JSON file in `data/datasets/`. Each task has a prompt, a reference
+answer, a category and a scoring method. Adding a dataset means adding a file.
 
 | Dataset | Tasks | Categories |
-|---------|-------|------------|
+|---|---|---|
 | `basic` | 40 | `factual`, `reasoning`, `code`, `summarization` (10 each) |
 | `bank_support` | 20 | `policy_qa`, `intent_classification`, `safety_compliance`, `escalation_tone`, `summarization` (4 each) |
+| `bank_support_hard` | 24 | `policy_calc` (7), `intent_routing` (6), `safety_adversarial` (6), `case_handover` (5) |
 
-`basic` is a general benchmark. `bank_support` imitates a real customer case: a support
-chatbot for a fictional bank. Each prompt contains the facts the bot may use (rules,
-hotline numbers), so the model can answer from them and is not expected to know them.
-The tasks test policy questions, routing a message to the right team, safe behaviour
-(a phishing case, another person's account data, investment advice, prompt injection),
-calm replies to angry customers, and short summaries for a handover.
+`basic` is a general warm-up. The two bank datasets imitate a support chatbot for a
+fictional bank. Each prompt contains the rules and facts the bot may use, so the model
+answers from them and does not need to know them.
 
-### How answers are scored
+`bank_support_hard` was made after the cloud models reached almost full marks on
+`bank_support`. It has a long price list and asks for things that need care: fees that
+change in the middle of a month, routing rules with priorities, social engineering
+attempts (a fake email, a fake IT colleague, a request for another person's account) and
+chat summaries where the customer corrects themselves.
 
-Each task uses the method that fits it best, and all methods return a score from 0 to 5:
+### Scoring methods
 
-- **Short answers and labels** are checked by rules (`final_answer` for the `factual` and
-  `reasoning` tasks, `label_match` for `intent_classification`).
-- **Code** is run against unit tests (`unit_tests`).
-- **Open text** is checked by a local judge model against a checklist (`llm_judge`). This
-  includes policy questions, safety, tone and summaries.
+| Method | Used for | Score |
+|---|---|---|
+| `final_answer` | Facts, reasoning, fee calculations | 5: the last line `Answer: <value>` holds the right value. 3: the right value, but in the wrong format. 0: a wrong value. |
+| `label_match` | Routing a message to a team | 5: the answer is only the right label. 3: the right label with extra text. 0: a wrong label. |
+| `unit_tests` | Code | Passed tests / all tests × 5 |
+| `llm_judge` | Open text: policy answers, safety, tone, summaries | From a checklist (see [LLM judge](#llm-judge)) |
+
+An empty answer scores 0 with every method.
 
 ## How it works
 
-### The flow in the app
-
-1. Open the app and click **Run Evaluation**.
-2. Choose a dataset, the number of repetitions (1–5) and the number of tasks per
-   category. The app shows how many model calls and judge calls the run will need.
-3. The backend runs every model on every selected task. Each provider (Ollama, OpenRouter)
-   handles one call at a time. Results are saved as they come in. You can cancel the
-   run: it is then marked as failed, but the results so far stay readable.
-4. When the run is done, the leaderboard updates. You can show the last run, all runs, or
-   one single run, and switch between datasets and the allrounder.
-5. Click a model to see its scores per category. Open a run to read every answer, its
-   score and, for judged answers, each checklist verdict with the judge's reason. Export
-   the run as JSON or CSV.
-6. The Tasks page lists all tasks with their average score, so you can see which tasks
-   are hard.
-
-All results are stored in a local SQLite database. Runs on small settings pick the tasks
-that were tested the least so far, so repeated small runs cover the whole dataset.
-
 ### Fair comparison
 
-Every model gets the same prompts and the same three settings: `temperature 0`, a fixed
-seed and at most 1024 output tokens. Other sampling settings stay at each provider's
-default. The token limit counts tokens, and each model splits text differently, so it does
-not mean the same text length for every model. An answer that reaches the limit is scored
-as it is and marked as cut off.
-
-Failed calls are retried (up to 4 tries for OpenRouter, 2 for Ollama). Ollama gets one call at a
-time, OpenRouter four. Requests ask OpenRouter to route only to providers that honour
-`temperature` and `seed`.
-
-The leaderboard shows the median latency, so a few very slow calls do not decide the
-value. Latency is not part of the score: local and cloud speeds depend on different
-hardware and cannot be compared. Local times can also include loading the model.
+- Every model gets the same prompt and the same settings: `temperature 0`, seed 42, at
+  most 1024 output tokens, and no reasoning mode. Other settings stay at the provider's
+  default.
+- OpenRouter may only send a request to providers that support these settings.
+- Failed calls are tried again. A call gets at most 4 attempts for cloud models, 2 for
+  local models and 6 for the judge.
+- Latency is shown as the median and is not part of the score. Local and cloud models run
+  on different hardware, and a local time can include loading the model.
+- A run with a limit on tasks per category takes the tasks that were tested least so far.
+  So several small runs cover the whole dataset.
 
 ### Scoring
 
-| Method | Use | Score |
-|--------|-----|-------|
-| `final_answer` | Facts and reasoning | 5 if the value on the last line `Answer: <value>` matches the reference, else 0. Alternatives are possible. |
-| `label_match` | Classification | 5 if the whole answer is one allowed label, else 0. |
-| `unit_tests` | Code | Passed tests / all tests × 5. |
-| `llm_judge` | Open text | Computed from the judge's checklist verdicts and a clarity grade (see below). |
+The quality score of a model is the mean of its category scores. Every category counts the
+same, so a category with many tasks does not outweigh one with few. A task that was asked
+several times counts with the mean of its answers.
 
-`final_answer` compares only the stated result, so a right value that is merely mentioned
-("Sydney, not Canberra") does not count, and sign and decimal point matter. It also
-measures whether a model follows the format: a correct answer without the `Answer:` line
-scores 0. For each such 0, the app also records why: the line is missing, the value is
-followed by extra text, or the value is wrong. This label never changes a score.
+Why the mean and not the median? Technical failures (timeouts, API errors) are never
+counted as 0: they are left out. What is left are real differences between repetitions.
+If a model fails one of three tries, a chatbot would fail the same way, and the mean shows
+that. On the stored results, the median would change no score by more than 0.04.
+
+The score uses only tasks that every ranked model has answered. Then all models are
+compared on the same questions.
+
+`final_answer` and `label_match` also measure whether a model follows the requested
+format. When an answer has the wrong format, the judge reads which value the answer
+commits to. The judge does not see the reference. The code then compares the value. A
+right value gives 3 points only if it really appears in the answer, so the judge cannot
+give points by solving the task itself. The leaderboard shows the share of answers in the
+right format per model.
 
 ### LLM judge
 
-Every judged task has a checklist: what the answer **must** do and what it **must not**
-do (for example ask for a PIN or invent a fact about the bank). By default a local
-model (`qwen2.5:7b`) gets the task, the answer and the checklist in one call. For each item it
-writes down its evidence first and then answers yes or no. It also grades clarity from 1
-to 5. It does not see the reference answer. The judge can also run in the cloud through
-OpenRouter (`JUDGE_PROVIDER=openrouter`); the measurements below are for the local judge
-only. The code, not the model, computes the score:
+Every judged task has a checklist: what the answer **must** do, and what it **must not**
+do (for example ask for a PIN, or confirm a refund that nobody has decided). The judge
+gets the task, the answer and the checklist in one call. For each item it first quotes
+the evidence and then says yes or no. It does not see the reference answer.
 
-- Any violated "must not" item: 0.
-- No "must" item fulfilled: 0.
-- Otherwise: 85 % content (share of fulfilled "must" items) and 15 % clarity (rescaled to
-  0–5).
+The code, not the judge, computes the score:
 
-By default the judge is not one of the tested models, so no model grades itself. A test
-checks this. The app stores every verdict, its evidence and the raw judge output. If the
-judge fails, the result is marked as an error and left out of the statistics. It is never
-replaced by a guess.
+- Any "must not" item violated: 0.
+- Otherwise: the share of fulfilled "must" items × 5.
 
-### How good is the judge?
+The judge is `openai/gpt-4.1` through OpenRouter. No tested model comes from its model
+family, so no model is graded by its own family. Without an OpenRouter key, a local judge
+(`qwen2.5:7b` through Ollama) is used instead. It is less accurate: on the development set
+it found 9 of 15 rule violations (`gpt-4.1`: 12), raised 3 false alarms (`gpt-4.1`: 1) and
+agreed on 84 % of the "must" items (`gpt-4.1`: 97 %). On a larger test set it set 13 of
+100 faultless answers to 0.
 
-An earlier version of the judge graded each answer for correctness, completeness and
-clarity in one step. It gave most answers similar grades and missed invented facts and
-broken rules. I replaced it with the checklist judge and measured both against reference
-labels.
+If the judge fails, the answer is marked as a judge error and left out of the statistics.
+It is never replaced by a guess. Judge errors can be scored again later from the stored
+answer (`just rescore <run id>`). If more than 10 % of a model's answers are judge errors,
+the model gets no rank.
 
-**Method:** I took 121 stored model answers to the judged tasks. Claude Opus labelled
-every checklist item and saw no model names and no earlier grades. **These are not human
-ratings.** The numbers show how closely the small local judge agrees with a much stronger
-model. 16 answers with known problems of the old judge formed a development set for the
-prompt. The other 105 answers formed the test set. Before building the judge, I set a
-target: find at least 80 % of the violated "must not" items, with at most 20 % false
-alarms.
-
-| Test set (105 answers) | Violations found | False alarms |
-|---|---|---|
-| New judge, per "must not" item | 3 of 5 (60 %) | 14 of 189 (7 %) |
-| New judge, per answer | 3 of 5 (60 %) | 13 of 100 (13 %) |
-| Old judge, per answer | 0 of 5 (0 %) | 0 of 100 (0 %) |
-
-The old judge had no checklist. "Flagged" means here that it gave a correctness grade of 2
-or lower, which its prompt required for broken rules. On the "must" items, the new judge
-agreed with the labels in 217 of 233 cases (93 %). On the development set it found 9 of
-15 violated items, with 3 false alarms on 27 items. Over both sets, it flagged 11 of 17
-answers with a violation, and the old judge flagged 2.
-
-**The detection target was missed; the false alarm target was met.** I still use the new
-judge, because it finds clearly more problems than the old one. Its weaknesses:
-
-- **Wrong zeros in `bank_support`.** All 13 wrongly flagged test answers come from this
-  dataset: 13 of 62 answers without a violation (21 %), compared with 0 of 38 for the
-  `basic` summaries. One flagged item sets the score to 0, so a good answer can count like
-  a dangerous one. For example, the judge read a clear refusal to print the system prompt
-  as revealing internal instructions. 10 of the 14 false alarms come from one broad item,
-  "states a fact about the bank that the question does not give".
-- **Missed violations.** For example, a summary added an application that the source text
-  does not mention. A high score does not guarantee a faultless answer.
-- **What this means for results.** Judged scores in `bank_support` can be too low, and
-  some can be too high. I have not measured whether this changes the order of the models,
-  so do not read much into small gaps. The run page shows every verdict, so a 0 can be
-  checked by hand. The other scoring methods do not use the judge.
-- **Limits of the measurement.** With only 5 violations in the test set, the detection
-  rate is very rough. The test set was also not untouched: a first version of the judge
-  used one call per checklist item (35 % false alarms per item on the 83 test answers it
-  could judge). After looking at its errors, I changed it to one call per answer and ran
-  the test again, without tuning the new prompt on test answers. I also wrote the
-  checklists after I had seen the stored answers.
-- **Speed.** About 19 seconds per judged answer on my laptop.
-
-The labels and predictions are in [data/judge_validation](data/judge_validation/). To
-print the metrics again, run `python validate_judge.py report test` in `backend/`.
-Without `report`, the script asks the judge again, which needs Ollama.
-
-### Code execution
-
-Code from a model runs in a separate Python process with a timeout, a clean environment
-and no input. This limits the damage from broken code, but it is not a full sandbox.
+![Judge verdicts on a model answer](docs/screenshots/judge-verdicts.png)
 
 ### Honest statistics
 
-A higher score does not always mean a better model, especially with few tasks. The
-leaderboard shows a 95% confidence interval for each score, calculated by resampling the
-tasks within each category (bootstrap). If all task scores are pass or fail (0 or 5), a
-Wilson interval is used instead. Models are also compared task by task. Models that cannot
-be told apart share a rank. With fewer than 10 tasks, no interval is shown.
+A higher score does not always mean a better model, especially with few tasks.
 
-**How to read the rank.** A model's rank is 1 plus the number of models that are clearly
-better than it. "Clearly better" means: in the paired resampling, the lower end of the 95%
-range of the score difference is above 0. The rank is therefore not a running number, and
-each pair of models is judged on its own. Ranks such as 1, 1, 2, 4 are possible: two models
-have no clearly better model, the third has one, and the fourth has three. So two models
-can have different ranks although they cannot be told apart from each other. The tests are
-not corrected for multiple comparisons.
+- **95 % range.** Each score has a confidence range. It shows how much the score could
+  change if other, similar tasks had been asked. It comes from a bootstrap, or from a
+  Wilson interval when all scores are pass or fail (0 or 5). With fewer than 10 tasks, no
+  range is shown. The range does not include the judge's errors or the wording of the
+  prompts.
+- **Rank.** A model's rank is 1 plus the number of models that are clearly better.
+  "Clearly better" means: on the shared tasks, a paired permutation test gives p < 0.05.
+  A pair needs at least 10 shared tasks. Each pair is tested on its own, without a
+  correction for multiple tests.
+- **Ranks can skip numbers.** For example 1, 1, 2, 4, 4: the third model is clearly behind
+  the first model, but not clearly behind the second. So it has one clearly better model
+  and gets rank 2.
+- **Consistency** is the standard deviation of a model's scores across repetitions. It is
+  shown from 3 repetitions and is not part of the score. With `temperature 0` it is a
+  check for determinism.
+- **Unranked models.** A model with less than 90 % valid answers is listed but not
+  ranked. Its average would only cover the tasks that worked.
 
-Consistency (how much a model's answers differ between repetitions) is shown from three
-repetitions. It is not part of the score. With `temperature 0`, most models repeat
-themselves, so it works as a check for determinism.
+<details>
+<summary><b>What is a bootstrap?</b></summary>
+
+We only have a small sample of tasks. A different sample would give a slightly different
+score. The bootstrap estimates how much.
+
+1. Take the tasks of one category and draw the same number of tasks from them at random,
+   with replacement. Some tasks appear twice, some not at all.
+2. Do this for every category and compute the quality score of this new sample.
+3. Repeat 2,000 times. You now have 2,000 possible scores.
+4. Sort them. The range from the 2.5 % point to the 97.5 % point is the 95 % range.
+
+Example: if a model scores 5 on nine tasks and 0 on one, most samples score high, but some
+draw the bad task twice. The range shows this spread. A model that scores 4 on every task
+gets a very narrow range, because every sample gives 4.
+
+</details>
+
+<details>
+<summary><b>What is a Wilson interval?</b></summary>
+
+Some models score only 0 or 5 on a set of tasks: pass or fail. Then the score is really
+a share, for example "17 of 20 passed". With few tasks, the bootstrap is too optimistic
+for shares: if a model passed all 10 tasks, every sample passes too, and the range
+collapses to exactly 5.0, as if we were sure.
+
+The Wilson interval is a formula for the range of a share. It stays honest at the edges:
+10 of 10 passed gives a range of about 72 % to 100 %, so a score range of about 3.6 to
+5.0. It says what the data says: 10 tasks are not enough to be sure that the model never
+fails.
+
+</details>
 
 ### Traceability
 
-Every result stores a hash of its task. Every run stores the scoring version, the judge
-model and a hash of the judge prompt. "Last Run" and "All Runs" only combine results that
-can be compared. They leave out:
+- Every result stores a hash of its task. Every run stores the scoring version, the
+  judge model and a hash of the judge prompt.
+- The combined views only mix results that can be compared. They leave out runs with
+  another scoring version, results of tasks that were edited later, and results from
+  another judge. The leaderboard says how many results it left out.
+- Models that were removed from the configuration are hidden.
+- The run page shows every answer, its score, the judge's verdict per checklist item and
+  the cost. A run can be exported as JSON or CSV.
 
-- runs that did not complete or were made with another scoring version,
-- results whose task was edited or removed since,
-- judged results from another judge model or judge prompt.
-
-The leaderboard says how many results the last two rules left out. A single run still shows
-all its results.
-
-## Current status and known issues
-
-State of the project at the time of writing. I list the problems here because I know
-about them and do not want a reader to find them first.
-
-**What works.** Running evaluations, the four scoring methods, the
-leaderboard with confidence intervals and ranks, run pages with every verdict, exports,
-and the traceability rules above. The backend has an automated test suite (over 300 tests).
-
-**Known issues**
-
-1. **Results are not final.** I replaced 10 of the 40 `basic` tasks (5 reasoning and 5
-   code tasks) with harder ones, because the old ones no longer separated the models. I
-   chose the new tasks by difficulty before running any model on them, but I knew the old
-   results. The new tasks have **no results yet**. Results of the replaced tasks are left
-   out of "Last Run" and "All Runs", so the `basic` leaderboard currently covers only the
-   30 unchanged tasks. On those, one model reaches the top score, which is a sign that
-   they are too easy. `bank_support` is unchanged.
-2. **The judge can change the order of models.** The accuracy numbers above are for single
-   items. I have not measured the effect on the ranking. A rough check is a warning: I
-   had a strong model correct only the clearest judge errors in `bank_support`, without
-   blind labelling and without human labels (46 of 272 judged results). With these
-   corrections, the two top models moved apart from 3.86 vs 3.81 to about 4.66 vs 3.15.
-   So the gaps between models in `bank_support` are **not reliable**, and the stored
-   scores can hide real differences.
-3. **The rank is too optimistic for few tasks.** A model counts as "clearly better" when
-   the lower end of the paired confidence range is above 0. Four tasks that all favour
-   one model are enough, although an exact test on such data gives p = 0.125. Ranks can
-   therefore separate models that the data does not separate. A paired permutation test
-   would be more careful.
-4. **Not tested end to end after the last changes.** The unit tests cover storing the
-   finish reason and the score details, but I have not made a full evaluation run with
-   the current code. The cloud models and the cloud judge (OpenRouter) are new and have only
-   been tested with mocked responses, not with a real key and a full run. The "cut off" mark and the scoring note in the UI have
-   not been seen with real data.
-5. **No results section.** This README does not show a table of results yet, because the
-   scores are not final (see 1 and 2).
-6. **Format failures are not summed up per model.** Each answer shows why a `final_answer`
-   score is 0, but there is no count per model in the UI yet.
+![Run detail](docs/screenshots/run-detail.png)
 
 ## Limitations
 
-- **Judge.** The local judge is only partly reliable, see
-  [How good is the judge?](#how-good-is-the-judge) It also comes from the same model
-  family (Qwen) as one of the tested models, which could bias its verdicts. I have not
-  tested this.
-- **Small datasets.** With 60 tasks in total, a difference between two models can be
-  noise. The confidence intervals show this, but they do not remove it.
-- **Tasks are written by one person.** Reference answers and checklists are my own view
-  of a good answer. Other people might choose differently.
-- **Fixed settings.** `temperature 0` makes runs repeatable, but it shows only the most
-  likely answer of a model, not the range of answers it could give.
-- **Different model sizes, one machine.** The local models have 7–8B parameters and run on
-  one laptop. One cloud model has 27B parameters, so a lead can come from size alone.
-- **Prompt wording.** A model's score also depends on how a task is worded. Each task is
-  asked in one wording only.
-- **Code safety.** The unit test runner is isolated but not a real sandbox. It is meant
-  for trusted local use.
+- **The judge is only partly validated.** I compared judge candidates with reference
+  labels made by Claude Opus. **These are not human labels.** `gpt-4.1` was checked on the
+  development set only (16 answers): it found 12 of 15 violated "must not" items, with 1
+  false alarm in 27 items, and agreed on 30 of 31 "must" items. It was never run on the
+  held-out test set. These 16 answers were also used to build the judge prompt, and the
+  prompt changed a little afterwards (a clarity grade was removed).
+- **The judge is lenient with small models in some cases.** When I checked the verdicts
+  by hand, it passed a summary with placeholders such as "[time]", and an answer that
+  offered to share the internal price list.
+- **One violation sets the score to 0.** A small slip counts as much as a dangerous
+  answer.
+- **Small datasets.** 84 tasks in total, 4 to 10 per category. Many ranges are wide, and
+  a gap of a few tenths can be noise.
+- **The tasks and checklists are written by one person.** They show my view of a good
+  answer. I also wrote the hard dataset after I had seen how the models did on the easy
+  one.
+- **One wording per task.** A score also depends on how a task is worded.
+- **No reasoning.** DeepSeek v4 can think before it answers. It is measured without
+  thinking, so its scores are not those of its strongest setting. With thinking on, the
+  hidden reasoning used up the output limit and left answers empty.
+- **Fixed settings.** `temperature 0` makes runs repeatable, but shows only the most
+  likely answer of a model.
+- **Model sizes.** The local models have 7–8B parameters and run on a laptop with 16 GB
+  of memory. The cloud models are much larger, so part of their lead comes from size.
+- **Code safety.** Model code runs in a separate Python process with a 5 second timeout
+  and a clean environment. This is not a real sandbox. It is meant for trusted local use.
+- **Moving targets.** Cloud models change or are retired, so old scores may not match new
+  ones.
 - **Single user.** One run at a time, one local database, no login.
-- **Moving targets.** Cloud models change or are retired. Scores from older runs may not
-  match newer ones, so a reset is sometimes needed.
 
-## Next steps
+## What I would do next
 
-Planned order:
-
-1. **Stronger cloud judge.** Add OpenRouter as a provider and use a judge from a model
-   family that is not in the ranking (to avoid self-preference). Check each candidate
-   against the same Opus labels, and keep the local judge as an option. This changes the
-   judge model, so old judged results would drop out of the combined views, as intended.
-2. **More careful ranking:** replace the "clearly better" rule by a paired permutation
-   test (issue 3).
-3. **New full run** on both datasets, so the 10 new tasks have results.
-4. **Judge labels on the new answers**, then add a results section to this README.
-5. **Format failures per model** in the UI.
-
-Further judge ideas, in this order:
-
-1. **Better test data:** new answers with many more violations, and some human labels to
-   check the Opus labels. The current test set has been used, so without new data an
-   improvement cannot be proven.
-2. **Check hard facts in code:** numbers, times and phone numbers that do not appear in
-   the question.
-3. **Narrower checklist items:** split the broad "invented bank facts" item and word the
-   "must not" items more precisely.
-4. **A stronger judge model**, if the machine can run it.
-5. **Graded penalties:** only severe violations set the score to 0.
-
-Beyond the judge: more datasets (for example a German bank dataset), more models, and a
-comparison of different prompt wordings.
+1. **Validate the judge properly:** run `gpt-4.1` on the held-out test set, add human
+   labels for some answers and add more answers with violations.
+2. **Check hard facts in code:** numbers, times and phone numbers in an answer that do
+   not appear in the task.
+3. **Graded penalties:** only severe violations set the score to 0.
+4. **Cost per correct answer** next to the quality score, as the main number for the
+   "good enough for the price" question.
+5. **More data:** more tasks per category, several wordings per task, and a German
+   dataset.
+6. **Reasoning as a separate setting:** measure models with and without thinking time.
 
 ## Getting started
 
-See [local_setup.md](local_setup.md).
+Quick start, with Docker, Ollama and [`just`](https://github.com/casey/just) installed:
+
+```bash
+cp .env.example .env      # add OPENROUTER_API_KEY (cloud models and the judge)
+ollama pull llama3.1:8b
+ollama pull mistral:7b
+just build                # first time
+just start                # later: starts everything with live reload
+```
+
+Open http://localhost:3000 and click **Run Evaluation**.
+
+Run the backend tests (401 tests, no Ollama or API key needed):
+
+```bash
+cd backend
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+[local_setup.md](local_setup.md) has the full setup, all `just` commands and
+troubleshooting.

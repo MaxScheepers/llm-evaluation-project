@@ -3,16 +3,34 @@
 import { Fragment, Suspense, use } from "react";
 import Link from "next/link";
 import { api, ApiError, errorText, ModelDetail, viewQuery } from "@/lib/api";
-import { fmt } from "@/lib/format";
+import { categoryLabel, fmt } from "@/lib/format";
+import { preamblesByCategory, promptQuestion } from "@/lib/prompt";
 import { useFetch } from "@/lib/useFetch";
 import { useToggleSet } from "@/lib/useToggleSet";
-import { LoadError, TEXT_BLOCK } from "@/components/ui";
+import { LoadError } from "@/components/ui";
 import { useView } from "@/lib/useView";
 import ViewControls from "@/components/ViewControls";
-import ModelRadar from "@/components/ModelRadar";
+import CategoryBars from "@/components/CategoryBars";
+import PromptBlock from "@/components/PromptBlock";
 import ModelSelect from "@/components/ModelSelect";
 import TestCount from "@/components/TestCount";
 import ResultCard, { STATUS_STYLE } from "@/components/ResultCard";
+
+type TaskResult = ModelDetail["task_results"][number];
+
+/**
+ * Results of one task, each with the earlier result it repeats (same answer and score), if
+ * any. A repeat is listed in one line instead of in full.
+ */
+function withRepeats(results: TaskResult[]): { r: TaskResult; same: TaskResult | null }[] {
+  return results.map((r, i) => ({
+    r,
+    same:
+      results
+        .slice(0, i)
+        .find((e) => e.status === "ok" && r.status === "ok" && e.model_answer === r.model_answer && e.quality_score === r.quality_score) ?? null,
+  }));
+}
 
 interface AggregatedTask {
   task_id: string;
@@ -60,7 +78,12 @@ function ModelDetailView({ modelId }: { modelId: string }) {
   // 404: the model has no results in this view, or the view names an unknown dataset.
   const noResults = error instanceof ApiError && error.status === 404;
 
+  // The leaderboard of the same view: this model's scores per category and the field's.
+  const { data: board } = useFetch(`board?${viewQuery(view)}`, () => api.leaderboard(view));
+  const row = board?.find((m) => m.model_id === modelId) ?? null;
+
   const tasks = detail ? aggregateTasks(detail) : [];
+  const preambles = preamblesByCategory(tasks);
 
   return (
     <div className="space-y-6">
@@ -79,7 +102,9 @@ function ModelDetailView({ modelId }: { modelId: string }) {
 
       {detail && (
         <>
-          {detail.category_scores.length > 0 && <ModelRadar scores={detail.category_scores} />}
+          {row && board && (
+            <CategoryBars row={row} board={board} byDataset={view.dataset === null && view.scope === "all"} />
+          )}
 
           <div className="rounded-lg border border-gray-800 bg-gray-900 overflow-x-auto [container-type:inline-size]">
             <table className="w-full text-sm">
@@ -87,7 +112,7 @@ function ModelDetailView({ modelId }: { modelId: string }) {
                 <tr className="border-b border-gray-800 text-gray-400 text-xs uppercase tracking-wider">
                   <th className="px-4 py-3 text-left">Task</th>
                   <th className="px-4 py-3 text-left">Category</th>
-                  <th className="px-4 py-3 text-left">Prompt</th>
+                  <th className="px-4 py-3 text-left">Question</th>
                   <th className="px-4 py-3 text-right">Avg Score</th>
                   <th className="px-4 py-3 text-right">Avg Latency (ms)</th>
                   <th className="px-4 py-3 text-right" title="Valid results / all results of this task">Valid</th>
@@ -107,10 +132,12 @@ function ModelDetailView({ modelId }: { modelId: string }) {
                           {t.task_id}
                         </td>
                         <td className="px-4 py-3">
-                          <span className="rounded-full px-2 py-0.5 text-xs bg-gray-800 text-gray-300">{t.category}</span>
+                          <span className="whitespace-nowrap rounded-full px-2 py-0.5 text-xs bg-gray-800 text-gray-300">
+                            {categoryLabel(t.category)}
+                          </span>
                         </td>
-                        <td className="px-4 py-3 text-gray-300" title={t.prompt}>
-                          <div className="w-48 truncate xl:w-72">{t.prompt}</div>
+                        <td className="px-4 py-3 text-gray-300" title={promptQuestion(t.prompt, preambles.get(t.category) ?? "")}>
+                          <div className="w-48 truncate xl:w-96">{promptQuestion(t.prompt, preambles.get(t.category) ?? "")}</div>
                         </td>
                         <td className="px-4 py-3 text-right font-medium text-indigo-300">
                           {fmt(t.avg_quality)}
@@ -126,20 +153,23 @@ function ModelDetailView({ modelId }: { modelId: string }) {
                           <td colSpan={6} className="p-0">
                             <div className="sticky left-0 w-[100cqw]">
                               <div className="px-4 py-3 bg-gray-900/60">
-                                <p className="text-xs uppercase tracking-wider text-gray-500 mb-1">Prompt</p>
-                                <pre className={TEXT_BLOCK}>{t.prompt}</pre>
+                                <PromptBlock prompt={t.prompt} preamble={preambles.get(t.category) ?? ""} />
                               </div>
-                              {detail.task_results
-                                .filter((r) => r.task_id === t.task_id)
-                                .map((r) => (
-                                  <div key={`${r.run_id}-${r.run_index}`} className="border-t border-gray-800">
-                                    <div className="flex items-center gap-3 px-4 pt-3 text-xs text-gray-400">
-                                      <span>Run #{r.run_id} · repetition {r.run_index + 1}</span>
-                                      <span className={`rounded-full px-2 py-0.5 ${STATUS_STYLE[r.status]}`}>{r.status}</span>
-                                    </div>
-                                    <ResultCard r={r} showPrompt={false} />
+                              {withRepeats(detail.task_results.filter((r) => r.task_id === t.task_id)).map(({ r, same }) => (
+                                <div key={`${r.run_id}-${r.run_index}`} className="border-t border-gray-800">
+                                  <div className={`flex items-center gap-3 px-4 text-xs text-gray-400 ${same ? "py-2" : "pt-3"}`}>
+                                    <span>Run #{r.run_id} · repetition {r.run_index + 1}</span>
+                                    <span className={`rounded-full px-2 py-0.5 ${STATUS_STYLE[r.status]}`}>{r.status}</span>
+                                    {same && (
+                                      <span className="text-gray-500">
+                                        Same answer and score ({fmt(r.quality_score)}) as run #{same.run_id} · repetition{" "}
+                                        {same.run_index + 1}
+                                      </span>
+                                    )}
                                   </div>
-                                ))}
+                                  {!same && <ResultCard r={r} showPrompt={false} />}
+                                </div>
+                              ))}
                             </div>
                           </td>
                         </tr>

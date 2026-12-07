@@ -127,3 +127,10 @@ def test_excluded_results_route(client):
     assert client.get("/excluded-results?scope=all").json() == {"task_changed": 2, "judge_changed": 0}
     assert client.get("/excluded-results?dataset=basic").json() == {"task_changed": 1, "judge_changed": 0}
     assert client.get("/excluded-results?dataset=nope").status_code == 404
+
+
+def test_a_run_shows_its_generation_config_with_types_kept(client):
+    run_id = db.create_run(dataset="basic", generation_config={"temperature": 0.0, "seed": 42, "reasoning": False})
+    config = client.get(f"/runs/{run_id}").json()["run"]["generation_config"]
+    assert config == {"temperature": 0.0, "seed": 42, "reasoning": False}
+    assert config["reasoning"] is False and type(config["seed"]) is int

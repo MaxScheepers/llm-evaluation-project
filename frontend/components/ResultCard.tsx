@@ -1,6 +1,8 @@
 import { FailureType, JudgeFields, ResultStatus, UnitTestCase } from "@/lib/api";
 import { fmt, fmtUsd } from "@/lib/format";
 import { Block, TEXT_BLOCK } from "@/components/ui";
+import AnswerText from "@/components/AnswerText";
+import PromptBlock from "@/components/PromptBlock";
 
 /** What both the model page and the run page need to show one result in full. */
 export interface ResultLike extends JudgeFields {
@@ -28,6 +30,7 @@ const FAILURE_LABEL: Record<FailureType, string> = {
   missing_line: "no answer line",
   extra_text: "more than the value alone",
   wrong_value: "wrong value",
+  empty_answer: "empty answer",
 };
 
 export const STATUS_STYLE: Record<ResultStatus, string> = {
@@ -37,7 +40,16 @@ export const STATUS_STYLE: Record<ResultStatus, string> = {
 };
 
 /** One result in full: question, reference, answer, score, judge verdict, errors. */
-export default function ResultCard({ r, showPrompt = true }: { r: ResultLike; showPrompt?: boolean }) {
+export default function ResultCard({
+  r,
+  showPrompt = true,
+  preamble = "",
+}: {
+  r: ResultLike;
+  showPrompt?: boolean;
+  /** Start the prompt shares with its category; shown collapsed. */
+  preamble?: string;
+}) {
   const hasJudge = r.judge_model !== null || r.judge_raw !== null;
   return (
     <div className="space-y-3 px-4 py-3 bg-gray-900/60">
@@ -46,11 +58,7 @@ export default function ResultCard({ r, showPrompt = true }: { r: ResultLike; sh
           The task was edited after this result was made. Prompt and reference below are the current ones.
         </p>
       )}
-      {showPrompt && (
-        <Block label="Prompt">
-          <pre className={TEXT_BLOCK}>{r.prompt}</pre>
-        </Block>
-      )}
+      {showPrompt && <PromptBlock prompt={r.prompt} preamble={preamble} />}
       <Block label={r.judge_checks ? "Reference (not shown to the judge, which uses the checklist)" : "Reference"}>
         <pre className={TEXT_BLOCK}>{r.reference_answer}</pre>
       </Block>
@@ -61,7 +69,7 @@ export default function ResultCard({ r, showPrompt = true }: { r: ResultLike; sh
         {r.model_answer === null ? (
           <p className="text-xs text-gray-500">No answer (the model call failed).</p>
         ) : (
-          <pre className={TEXT_BLOCK}>{r.model_answer}</pre>
+          <AnswerText text={r.model_answer} />
         )}
       </Block>
 

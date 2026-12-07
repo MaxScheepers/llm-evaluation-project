@@ -43,6 +43,7 @@ _ADDED_COLUMNS = (
     ("results", "completion_tokens", "INTEGER"),
     ("results", "cost_usd", "REAL"),
     ("results", "judge_cost_usd", "REAL"),
+    ("models", "active", "INTEGER NOT NULL DEFAULT 1"),
 )
 
 
@@ -56,7 +57,8 @@ def init_db() -> None:
                 name        TEXT NOT NULL,
                 provider    TEXT NOT NULL,  -- 'ollama' | 'openrouter'
                 type        TEXT NOT NULL,  -- 'local' | 'cloud'
-                created_at  TEXT DEFAULT (datetime('now'))
+                created_at  TEXT DEFAULT (datetime('now')),
+                active      INTEGER NOT NULL DEFAULT 1  -- 0 = no longer in config.py: hidden everywhere
             );
 
             CREATE TABLE IF NOT EXISTS tasks (
@@ -123,17 +125,32 @@ def init_db() -> None:
 # ---------------------------------------------------------------------------
 
 def upsert_model(model_id: str, name: str, provider: str, model_type: str) -> None:
+    """Register a model that is about to run. A model that runs is a current one (active)."""
     with get_connection() as conn:
         conn.execute(
-            """INSERT OR REPLACE INTO models (id, name, provider, type)
-               VALUES (?, ?, ?, ?)""",
+            """INSERT OR REPLACE INTO models (id, name, provider, type, active)
+               VALUES (?, ?, ?, ?, 1)""",
             (model_id, name, provider, model_type),
         )
 
 
-def get_all_models() -> list[dict[str, Any]]:
+def sync_models(current_ids: list[str]) -> None:
+    """
+    Mark the models of config.py as active and every other model as inactive. Inactive
+    models keep their rows and results, but no board, model page or task average shows
+    them: they would otherwise narrow the tasks all ranked models share.
+    """
     with get_connection() as conn:
-        rows = conn.execute("SELECT * FROM models ORDER BY name").fetchall()
+        conn.execute("UPDATE models SET active = 0")
+        conn.executemany("UPDATE models SET active = 1 WHERE id = ?", [(i,) for i in current_ids])
+
+
+def get_all_models() -> list[dict[str, Any]]:
+    """The active models."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, name, provider, type, created_at FROM models WHERE active = 1 ORDER BY name"
+        ).fetchall()
     return [dict(r) for r in rows]
 
 
@@ -316,6 +333,36 @@ def insert_result(
         )
 
 
+def get_judge_errors(run_id: int) -> list[dict[str, Any]]:
+    """The results of a run the judge failed on, with what rescoring them needs."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            """SELECT id, task_id, model_answer, task_hash, judge_cost_usd FROM results
+               WHERE run_id = ? AND status = 'judge_error' AND model_answer IS NOT NULL
+               ORDER BY id""",
+            (run_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+# The columns a rescoring may change; everything about the model's answer stays.
+_SCORE_COLUMNS = ("status", "error_message", "correctness_score", "score_details", "judge_reasoning",
+                  "judge_model", "judge_raw", "judge_cost_usd")
+
+
+def update_scored_result(result_id: int, **values: Any) -> None:
+    """Overwrite the scoring columns of one result (see evaluator.rescore_judge_errors)."""
+    unknown = set(values) - set(_SCORE_COLUMNS)
+    if unknown:
+        raise ValueError(f"not a scoring column: {sorted(unknown)}")
+    if "score_details" in values:
+        details = values["score_details"]
+        values["score_details"] = json.dumps(details, ensure_ascii=False) if details else None
+    assignments = ", ".join(f"{column} = :{column}" for column in values)  # names checked above
+    with get_connection() as conn:
+        conn.execute(f"UPDATE results SET {assignments} WHERE id = :id", {**values, "id": result_id})
+
+
 # A run whose scores may be aggregated: finished, and scored with the current formulas.
 # Runs from before versioning have scoring_version NULL and never match.
 # Uses the named parameter :scoring_version.
@@ -337,6 +384,8 @@ JUDGE_IS_CURRENT = """EXISTS (
            OR (task.scoring_method != 'llm_judge' AND run.judge_model IS NULL)
            OR (run.judge_model = :judge_model AND run.judge_prompt_hash = :judge_prompt_hash)))"""
 COMPARABLE_RESULT = f"{TASK_IS_CURRENT} AND {JUDGE_IS_CURRENT}"
+# The result belongs to a model of the current configuration (see sync_models).
+MODEL_IS_ACTIVE = "r.model_id IN (SELECT id FROM models WHERE active = 1)"
 
 
 def comparable_params() -> dict[str, Any]:
@@ -378,7 +427,7 @@ def get_task_stats() -> dict[str, dict[str, Any]]:
                 FROM results r
                 WHERE r.status = 'ok' AND r.correctness_score IS NOT NULL
                   AND r.run_id IN (SELECT id FROM runs WHERE {COMPARABLE_RUN})
-                  AND {COMPARABLE_RESULT}
+                  AND {COMPARABLE_RESULT} AND {MODEL_IS_ACTIVE}
                 GROUP BY r.task_id""",
             comparable_params(),
         ).fetchall()

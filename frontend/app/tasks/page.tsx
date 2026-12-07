@@ -2,7 +2,9 @@
 
 import { Fragment, useMemo, useState } from "react";
 import { api, errorText, Task } from "@/lib/api";
-import { fmt } from "@/lib/format";
+import { categoryLabel, fmt } from "@/lib/format";
+import { preamblesByCategory, promptQuestion } from "@/lib/prompt";
+import PromptBlock from "@/components/PromptBlock";
 import { useFetch } from "@/lib/useFetch";
 import { useToggleSet } from "@/lib/useToggleSet";
 import { Block, LoadError, SELECT, TEXT_BLOCK } from "@/components/ui";
@@ -23,6 +25,8 @@ export default function TasksPage() {
 
   const categories = useMemo(() => Array.from(new Set((tasks ?? []).map((t) => t.category))).sort(), [tasks]);
   const shown = (tasks ?? []).filter((t) => !category || t.category === category);
+  const preambles = useMemo(() => preamblesByCategory(tasks ?? []), [tasks]);
+  const question = (t: Task) => promptQuestion(t.prompt, preambles.get(t.category) ?? "");
 
   return (
     <div className="space-y-6">
@@ -56,7 +60,7 @@ export default function TasksPage() {
           Category
           <select className={SELECT} value={category} onChange={(e) => setCategory(e.target.value)}>
             <option value="">All</option>
-            {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+            {categories.map((c) => <option key={c} value={c}>{categoryLabel(c)}</option>)}
           </select>
         </label>
         {tasks && <span className="text-xs text-gray-500">{shown.length} tasks</span>}
@@ -74,7 +78,7 @@ export default function TasksPage() {
                 <th className="px-4 py-3 text-left">Dataset</th>
                 <th className="px-4 py-3 text-left">Category</th>
                 <th className="px-4 py-3 text-left">Scoring</th>
-                <th className="px-4 py-3 text-left">Prompt</th>
+                <th className="px-4 py-3 text-left">Question</th>
                 <th className="px-4 py-3 text-left">Reference</th>
                 <th className="px-4 py-3 text-right" title="Average score over all valid results of all runs, all models">Avg score</th>
               </tr>
@@ -88,11 +92,13 @@ export default function TasksPage() {
                     </td>
                     <td className="px-4 py-3 text-gray-400">{t.dataset}</td>
                     <td className="px-4 py-3">
-                      <span className="rounded-full px-2 py-0.5 text-xs bg-gray-800 text-gray-300">{t.category}</span>
+                      <span className="whitespace-nowrap rounded-full px-2 py-0.5 text-xs bg-gray-800 text-gray-300">
+                        {categoryLabel(t.category)}
+                      </span>
                     </td>
                     <td className="px-4 py-3 text-gray-400 text-xs">{METHOD_LABEL[t.scoring_method]}</td>
-                    <td className="px-4 py-3 text-gray-300" title={t.prompt}>
-                      <div className="w-32 truncate xl:w-48">{t.prompt}</div>
+                    <td className="px-4 py-3 text-gray-300" title={question(t)}>
+                      <div className="w-32 truncate xl:w-48">{question(t)}</div>
                     </td>
                     <td className="px-4 py-3 text-gray-300" title={t.reference_answer}>
                       <div className="w-32 truncate xl:w-48">{t.reference_answer}</div>
@@ -106,9 +112,7 @@ export default function TasksPage() {
                     <tr className="border-b border-gray-800">
                       <td colSpan={7} className="p-0">
                         <div className="sticky left-0 w-[100cqw] space-y-3 bg-gray-900/60 px-4 py-3">
-                          <Block label="Prompt">
-                            <pre className={TEXT_BLOCK}>{t.prompt}</pre>
-                          </Block>
+                          <PromptBlock prompt={t.prompt} preamble={preambles.get(t.category) ?? ""} />
                           <Block label="Reference answer">
                             <pre className={TEXT_BLOCK}>{t.reference_answer}</pre>
                           </Block>

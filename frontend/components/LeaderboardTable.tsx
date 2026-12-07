@@ -14,8 +14,13 @@ interface Props {
 }
 
 const UNRANKED_HINT =
-  "fewer than 90% of their answers are valid (judge errors excluded), or (allrounder) a " +
-  "dataset is missing. Their average would only cover the tasks that worked.";
+  "fewer than 90% of their answers are valid (judge errors excluded), the judge failed on " +
+  "more than 10% of their answers, or (All Datasets) a dataset is missing. Their average would " +
+  "only cover the tasks that worked.";
+
+const JUDGE_ERROR_NOTE =
+  "Answers the judge could not grade. They are left out of the score; above 10% the model " +
+  "is not ranked, because the left-out answers are often the hard-to-grade ones.";
 
 const CI_NOTE =
   "95% range for the mean if other, similar tasks of the same categories had been asked; " +
@@ -26,6 +31,33 @@ const RANK_NOTE =
   "(paired permutation test, p < 0.05, each pair on its own without correction for multiple " +
   "comparisons). Equal ranks (e.g. 2=) cannot be told apart. Ranges and ranks use different " +
   "methods, so they need not agree.";
+
+const RANK_GAP_NOTE =
+  "Ranks can skip a number: a rank counts only the models that are clearly better. A model can " +
+  "be clearly behind the first but not clearly behind the second, so the two share rank 1 and " +
+  "the next model gets rank 2 or 3.";
+
+/** Header cell with an explanation on hover; the dotted underline shows that one exists. */
+function Th({ note, className = "", children }: { note?: string; className?: string; children: React.ReactNode }) {
+  return (
+    <th className={`px-4 py-3 ${className}`} title={note}>
+      <span className={note ? "cursor-help underline decoration-dotted decoration-gray-600 underline-offset-4" : ""}>
+        {children}
+      </span>
+    </th>
+  );
+}
+
+/** true when the ranks of ranked models skip a number (e.g. 1=, 1=, 3). */
+function ranksSkip(data: ModelRow[]): boolean {
+  const ranks = Array.from(new Set(data.filter((r) => r.ranked && r.rank !== null).map((r) => r.rank as number))).sort(
+    (a, b) => a - b,
+  );
+  const counts = new Map<number, number>();
+  for (const r of data) if (r.ranked && r.rank !== null) counts.set(r.rank, (counts.get(r.rank) ?? 0) + 1);
+  // Competition ranking: after rank r shared by k models, the next rank is r + k.
+  return ranks.some((r, i) => i + 1 < ranks.length && ranks[i + 1] !== r + (counts.get(r) ?? 1));
+}
 
 const FORMAT_NOTE =
   "Factual, reasoning and classification tasks: share of answers in the requested format. " +
@@ -42,7 +74,7 @@ const TASKS_NOTE =
   "the rank use only the tasks all ranked models have.";
 
 const LATENCY_NOTE =
-  "Median over the tasks (allrounder: mean of the dataset medians). Local and cloud values " +
+  "Median over the tasks (All Datasets: mean of the dataset medians). Local and cloud values " +
   "are not comparable; local ones can include model loading. Not part of the score.";
 
 const NO_ALLROUNDER_RANGE =
@@ -87,23 +119,24 @@ export default function LeaderboardTable({
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-gray-800 text-gray-400 text-xs uppercase tracking-wider">
-              <th className="px-4 py-3 text-left" title={RANK_NOTE}>#</th>
-              <th className="px-4 py-3 text-left">Model</th>
-              <th className="px-4 py-3 text-left">Type</th>
-              <th className="px-4 py-3 text-right" title={CI_NOTE}>Quality score</th>
-              <th className="px-4 py-3 text-right" title={FORMAT_NOTE}>Format</th>
-              <th className="px-4 py-3 text-right" title={COST_NOTE}>$ / 1000 tasks</th>
-              <th className="px-4 py-3 text-right" title={LATENCY_NOTE}>Median latency (ms)</th>
-              <th className="px-4 py-3 text-right" title="Std of the score across repetitions (needs 3+). A determinism check, not part of the quality score.">Consistency σ</th>
-              <th className="px-4 py-3 text-right" title={TASKS_NOTE}>Tasks</th>
-              <th className="px-4 py-3 text-right" title="Valid results / all results. Only valid results enter the statistics.">Valid</th>
-              {allrounder && <th className="px-4 py-3 text-right" title="Datasets the average covers">Datasets</th>}
+              <Th note={RANK_NOTE} className="text-left">#</Th>
+              <Th className="text-left">Model</Th>
+              <Th className="text-left">Type</Th>
+              <Th note={`Mean of the category scores (0–5). [low–high]: ${CI_NOTE}`} className="text-right">Quality score</Th>
+              <Th note={FORMAT_NOTE} className="text-right">Format</Th>
+              <Th note={TASKS_NOTE} className="text-right border-l border-gray-800">Tasks</Th>
+              <Th note="Valid results / all results. Only valid results enter the statistics." className="text-right">Valid</Th>
+              <Th note={JUDGE_ERROR_NOTE} className="text-right">Judge errors</Th>
+              {allrounder && <Th note="Datasets the average covers" className="text-right">Datasets</Th>}
+              <Th note={`${COST_NOTE} ${LOCAL_COST_HINT}`} className="text-right border-l border-gray-800">$ / 1000 tasks</Th>
+              <Th note={LATENCY_NOTE} className="text-right">Median latency (ms)</Th>
+              <Th note="Std of the score across repetitions (needs 3+). A determinism check, not part of the quality score." className="text-right">Consistency σ</Th>
             </tr>
           </thead>
           <tbody>
             {data.length === 0 && (
               <tr>
-                <td colSpan={allrounder ? 11 : 10} className="px-4 py-8 text-center text-gray-500">
+                <td colSpan={allrounder ? 12 : 11} className="px-4 py-8 text-center text-gray-500">
                   {emptyMessage}
                 </td>
               </tr>
@@ -164,15 +197,8 @@ export default function LeaderboardTable({
                   )}
                 </td>
                 <td className="px-4 py-3 text-right">{fmtPercent(row.format_rate)}</td>
-                <td className="px-4 py-3 text-right" title={row.type === "local" ? LOCAL_COST_HINT : undefined}>
-                  {fmtUsd(row.cost_per_1000_usd)}
-                </td>
-                <td className="px-4 py-3 text-right">{fmt(row.latency_ms, 0)}</td>
-                <td className="px-4 py-3 text-right">
-                  {fmt(row.consistency_std)}
-                </td>
                 <td
-                  className={`px-4 py-3 text-right ${row.shared_basis ? "text-gray-400" : "text-amber-400"}`}
+                  className={`px-4 py-3 text-right border-l border-gray-800 ${row.shared_basis ? "text-gray-400" : "text-amber-400"}`}
                   title={
                     row.shared_basis
                       ? `Score uses ${row.n_tasks_scored} tasks.`
@@ -184,11 +210,26 @@ export default function LeaderboardTable({
                 <td className="px-4 py-3 text-right text-gray-400">
                   {row.n_valid}/{row.n_total}
                 </td>
+                <td
+                  className={`px-4 py-3 text-right ${
+                    row.n_judge_error / row.n_total > 0.1 ? "text-amber-400" : "text-gray-400"
+                  }`}
+                  title={JUDGE_ERROR_NOTE}
+                >
+                  {row.n_judge_error > 0 ? fmtPercent(row.n_judge_error / row.n_total) : "–"}
+                </td>
                 {allrounder && (
                   <td className="px-4 py-3 text-right text-gray-400">
                     {row.n_datasets}/{row.n_datasets_total}
                   </td>
                 )}
+                <td className="px-4 py-3 text-right border-l border-gray-800" title={row.type === "local" ? LOCAL_COST_HINT : undefined}>
+                  {fmtUsd(row.cost_per_1000_usd)}
+                </td>
+                <td className="px-4 py-3 text-right">{fmt(row.latency_ms, 0)}</td>
+                <td className="px-4 py-3 text-right">
+                  {fmt(row.consistency_std)}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -196,8 +237,8 @@ export default function LeaderboardTable({
       </div>
       {data.length > 0 && (
         <p className="border-t border-gray-800 px-4 py-2 text-xs text-gray-500">
-          [low–high]: {CI_NOTE} {RANK_NOTE} $ / 1000 tasks: “–” for local models, whose cost cannot be
-          determined generically.
+          Hover a dotted column name for what it means.
+          {ranksSkip(data) && ` ${RANK_GAP_NOTE}`}
         </p>
       )}
       {hasUnranked && (

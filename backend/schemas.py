@@ -103,6 +103,8 @@ class LeaderboardRow(ApiModel):
     ci_low: float | None
     ci_high: float | None
     rank: int | None
+    # Score per category; in the allrounder per dataset.
+    breakdown: dict[str, float]
     # Allrounder only; the route leaves them out of the other leaderboards.
     n_datasets: int | None = None
     n_datasets_total: int | None = None
@@ -166,7 +168,7 @@ class ResultFields(JudgeFields):
     finish_reason: str | None
     # Why points are missing (final_answer, unit_tests); None otherwise.
     score_note: str | None
-    failure_type: FailureType | None  # final_answer and label_match results below 5
+    failure_type: FailureType | None  # rule results below 5, and empty answers of any method
     unit_tests: list[UnitTestCase] | None  # unit_tests results only
 
 
@@ -191,7 +193,7 @@ class Run(ApiModel):
     judge_model: str | None
     judge_prompt_hash: str | None
     dataset: str
-    generation_config: dict[str, int | float] | None
+    generation_config: dict[str, bool | int | float] | None  # bool first: pydantic would turn False into 0
     scoring_version: int | None
 
 

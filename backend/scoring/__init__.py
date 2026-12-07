@@ -27,7 +27,7 @@ builtins such as abs or sorted). Acceptable for a local prototype that only runs
 models we chose ourselves; do not use it for untrusted input.
 """
 
-from .base import ScoredAnswer
+from .base import FORMAT_FAILURES, ScoredAnswer
 from .llm_judge import (
     JUDGE_PROMPT_HASH,
     Extraction,
@@ -46,6 +46,7 @@ RULE_METHODS = ("final_answer", "label_match")
 JUDGE_METHODS = ("llm_judge", *RULE_METHODS)
 
 __all__ = [
+    "FORMAT_FAILURES",
     "JUDGE_METHODS",
     "JUDGE_PROMPT_HASH",
     "RULE_METHODS",
@@ -72,7 +73,11 @@ __all__ = [
 #     reasoning tasks compare only the final answer line; embedding similarity removed.
 # v6: no clarity grade in the judge score; final_answer and label_match give 3 points for
 #     the right value in the wrong format.
-SCORING_VERSION = 6
+# v7: an empty answer scores 0 for every provider (before: 0 on Ollama, an error row that
+#     left the task out on OpenRouter); models no longer in config.py are left out.
+# v8: cloud models answer without reasoning (GENERATION_CONFIG["reasoning"]); the scoring
+#     formulas are unchanged, but the answers are not comparable with v7 runs.
+SCORING_VERSION = 8
 
 SCORING_METHODS = ("final_answer", "label_match", "llm_judge", "unit_tests")
 

@@ -70,12 +70,14 @@ export interface ModelRow {
   /** 1 + number of models clearly better (paired permutation test). Equal ranks are ties.
    *  null for unranked models (and, in the allrounder, models without a range). */
   rank: number | null;
+  /** Mean score per category on the tasks of quality_score; in the allrounder per dataset. */
+  breakdown: Record<string, number>;
   /** Allrounder only: how many datasets the average covers. */
   n_datasets?: number;
   n_datasets_total?: number;
 }
 
-/** Results that "Last Run" / "All Runs" leave out, by reason. */
+/** Results that "Last Run" / "All Datasets" leave out, by reason. */
 export interface ExcludedResults {
   /** The task was edited or removed after the result was made. */
   task_changed: number;
@@ -85,9 +87,10 @@ export interface ExcludedResults {
 
 export type ResultStatus = "ok" | "error" | "judge_error";
 
-/** Why a final_answer or label_match result lost points. "missing_line" and "extra_text" are
- *  format failures (3 points with the right value, else 0). */
-export type FailureType = "missing_line" | "extra_text" | "wrong_value";
+/** Why a result lost points. "missing_line" and "extra_text" are format failures of
+ *  final_answer and label_match (3 points with the right value, else 0); "empty_answer"
+ *  (any method) means the model returned no text and scores 0. */
+export type FailureType = "missing_line" | "extra_text" | "wrong_value" | "empty_answer";
 
 export interface UnitTestCase {
   test: string;
@@ -146,7 +149,7 @@ export interface ModelDetail {
 export interface Run {
   id: number;
   status: "running" | "completed" | "failed";
-  /** Counts in "Last Run" / "All Runs": completed and scored with the current formulas. */
+  /** Counts in "Last Run" / "All Datasets": completed and scored with the current formulas. */
   comparable: boolean;
   started_at: string;
   finished_at: string | null;
@@ -159,7 +162,7 @@ export interface Run {
   judge_prompt_hash: string | null;
   dataset: string;
   /** Sampling settings of the tested models; null for runs that did not record them. */
-  generation_config: Record<string, number> | null;
+  generation_config: Record<string, number | boolean> | null;
   /** Version of the scoring formulas; null = before versioning (v1). */
   scoring_version: number | null;
 }

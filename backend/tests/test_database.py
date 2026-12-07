@@ -67,6 +67,39 @@ def test_leaderboard_lists_model_without_ok_rows_without_scores(tmp_db):
     assert row["quality_score"] is None and row["ranked"] is False
 
 
+def test_models_no_longer_configured_are_hidden_everywhere(tmp_db):
+    db.upsert_model("old", "old", "ollama", "local")
+    _add(tmp_db, 0, 4.0, 1000.0)
+    _add(tmp_db, 1, 2.0, 1000.0, model_id="old")
+    db.sync_models(["m1"])
+    assert [r["model_id"] for r in leaderboard.get_leaderboard()] == ["m1"]
+    assert [m["id"] for m in db.get_all_models()] == ["m1"]
+    assert leaderboard.get_model_detail("old")["task_results"] == []
+    assert db.get_task_stats()["t1"]["n_valid"] == 1
+    # Running it again makes it current again.
+    db.upsert_model("old", "old", "ollama", "local")
+    assert {r["model_id"] for r in leaderboard.get_leaderboard()} == {"m1", "old"}
+
+
+def test_a_hidden_model_does_not_narrow_the_shared_basis(tmp_db):
+    db.upsert_tasks([{"id": f"t{i}", "category": "factual", "prompt": f"p{i}",
+                      "reference_answer": "r", "scoring_method": "final_answer"} for i in range(1, 4)])
+    db.upsert_model("old", "old", "ollama", "local")
+    for task_id in ("t1", "t2", "t3"):
+        db.insert_result(tmp_db, "m1", task_id, 0, "a", 5.0, 1.0)
+    db.insert_result(tmp_db, "old", "t1", 0, "a", 5.0, 1.0)
+    db.sync_models(["m1"])
+    [row] = leaderboard.get_leaderboard()
+    assert row["n_tasks_scored"] == 3 and row["shared_basis"] is True
+
+
+def test_init_db_adds_the_active_flag_to_an_old_database(tmp_db):
+    with db.get_connection() as conn:
+        conn.execute("ALTER TABLE models DROP COLUMN active")
+    db.init_db()
+    assert [m["id"] for m in db.get_all_models()] == ["m1"]
+
+
 def test_model_detail_scores_only_ok_but_lists_all(tmp_db):
     _add(tmp_db, 0, 4.0, 1000.0)
     _add(tmp_db, 1, None, None, status="error")
@@ -437,13 +470,24 @@ def test_model_without_any_valid_result_is_listed_unranked(tmp_db):
     assert (broken["n_valid"], broken["n_total"]) == (0, 1)
 
 
-def test_judge_errors_do_not_cost_the_model_its_rank(tmp_db):
-    # The judge failed on half the answers; the model itself answered every task.
-    _add(tmp_db, 0, 4.0, 100.0)
-    _add(tmp_db, 1, None, 100.0, status="judge_error")
+def test_a_few_judge_errors_do_not_cost_the_model_its_rank(tmp_db):
+    # The judge failed on 1 of 10 answers (= MAX_JUDGE_ERROR_SHARE); the model answered all.
+    for i in range(9):
+        _add(tmp_db, i, 4.0, 100.0)
+    _add(tmp_db, 9, None, 100.0, status="judge_error")
     row = leaderboard.get_leaderboard()[0]
     assert row["ranked"] is True
     assert row["n_judge_error"] == 1
+
+
+def test_too_many_judge_errors_cost_the_rank(tmp_db):
+    # 2 of 10 left out: the score would rest on the easy-to-grade answers.
+    for i in range(8):
+        _add(tmp_db, i, 4.0, 100.0)
+    _add(tmp_db, 8, None, 100.0, status="judge_error")
+    _add(tmp_db, 9, None, 100.0, status="judge_error")
+    row = leaderboard.get_leaderboard()[0]
+    assert row["ranked"] is False and row["quality_score"] == 4.0
 
 
 def test_model_with_many_failures_is_listed_but_not_ranked_and_sorted_last(tmp_db):
@@ -835,6 +879,15 @@ def test_format_rate_counts_rule_scored_answers_in_the_right_format(tmp_db):
     assert leaderboard.get_leaderboard("all")[0]["format_rate"] == 0.5
 
 
+def test_an_empty_answer_misses_the_format_and_counts_as_zero(tmp_db):
+    _categorised(a1="a", a2="a")
+    run = _run(1)
+    _insert("m1", "a1", 5.0, run)
+    _insert("m1", "a2", 0.0, run, score_details={"failure_type": "empty_answer"})
+    [row] = leaderboard.get_leaderboard("all")
+    assert row["format_rate"] == 0.5 and row["quality_score"] == 2.5
+
+
 def test_unit_test_tasks_have_no_format_rate(tmp_db):
     db.upsert_tasks([{**TASK_ROW, "id": "u1", "scoring_method": "unit_tests", "tests": ["assert True"]}])
     run = _run(1)
@@ -867,3 +920,12 @@ def test_tokens_and_costs_come_back_with_the_result(tmp_db):
     [row] = db.get_run_results(tmp_db)
     assert (row["prompt_tokens"], row["completion_tokens"], row["cost_usd"], row["judge_cost_usd"]) == (11, 7, 0.5, 0.25)
     assert row["quality_score"] == 4.0
+
+
+def test_leaderboard_breakdown_is_per_category_and_allrounder_per_dataset(tmp_db):
+    db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
+    _dataset_run("basic", [4.0])
+    _dataset_run("hard", [2.0], task_id="h1")
+    [row] = leaderboard.get_leaderboard("all", "basic")
+    assert row["breakdown"] == {TASK_ROW["category"]: 4.0}
+    assert leaderboard.get_allrounder()[0]["breakdown"] == {"basic": 4.0, "hard": 2.0}
