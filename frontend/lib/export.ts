@@ -16,8 +16,8 @@ export function downloadRunJson(detail: RunDetail) {
 }
 
 const CSV_COLUMNS = [
-  "model_id", "task_id", "category", "run_index", "status", "correctness_score", "latency_ms",
-  "judge_clarity", "judge_model", "judge_reasoning",
+  "model_id", "task_id", "category", "run_index", "status", "quality_score", "latency_ms",
+  "prompt_tokens", "completion_tokens", "cost_usd", "judge_cost_usd", "judge_model", "judge_reasoning",
   "model_answer", "reference_answer", "prompt", "finish_reason", "failure_type", "score_note", "error_message",
 ] as const;
 

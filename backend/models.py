@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 from config import GENERATION_CONFIG, OLLAMA_BASE_URL, OLLAMA_MODELS, OPENROUTER_MODELS
 from ollama_client import ollama_post
-from openrouter_client import api_key, openrouter_chat
+from openrouter_client import api_key, openrouter_chat, usage_of
 
 log = logging.getLogger("models")
 
@@ -22,6 +22,18 @@ class ModelResponse:
     # Why the model stopped, as the provider reports it: "stop", or "length" when the
     # output limit cut the answer off. None if not reported.
     finish_reason: str | None = None
+    # As the provider reports them. cost_usd only for cloud calls.
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    cost_usd: float | None = None
+
+
+class EmptyAnswerError(ValueError):
+    """A call that returned no text. It may still have been billed, so its usage comes along."""
+
+    def __init__(self, message: str, usage: dict | None = None):
+        super().__init__(message)
+        self.usage = usage or {}
 
 
 class BaseModel(ABC):
@@ -67,7 +79,8 @@ class OllamaModel(BaseModel):
         data = await ollama_post("/api/generate", payload, self.base_url)
         latency_ms = (time.perf_counter() - start) * 1000
         return ModelResponse(
-            text=data.get("response", "").strip(), latency_ms=latency_ms, finish_reason=data.get("done_reason")
+            text=data.get("response", "").strip(), latency_ms=latency_ms, finish_reason=data.get("done_reason"),
+            prompt_tokens=data.get("prompt_eval_count"), completion_tokens=data.get("eval_count"),
         )
 
     async def warm_up(self) -> None:
@@ -107,9 +120,10 @@ class OpenRouterModel(BaseModel):
         choice = data["choices"][0]
         reason = choice.get("finish_reason")
         content = (choice.get("message") or {}).get("content")
+        usage = usage_of(data)
         if not content:
-            raise ValueError(f"OpenRouter returned no text content (finish_reason={reason})")
-        return ModelResponse(text=content.strip(), latency_ms=latency_ms, finish_reason=reason)
+            raise EmptyAnswerError(f"OpenRouter returned no text content (finish_reason={reason})", usage)
+        return ModelResponse(text=content.strip(), latency_ms=latency_ms, finish_reason=reason, **usage)
 
 
 # ---------------------------------------------------------------------------

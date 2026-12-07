@@ -77,6 +77,7 @@ class RunPlan(ApiModel):
     repetitions: int
     evaluations: int
     judge_calls: int
+    max_extraction_calls: int
 
 
 class LeaderboardRow(ApiModel):
@@ -85,16 +86,20 @@ class LeaderboardRow(ApiModel):
     model_id: str
     name: str
     type: ModelType
-    correctness: float | None
+    quality_score: float | None
+    format_rate: float | None
+    cost_per_1000_usd: float | None
     latency_ms: float | None
     consistency_std: float | None
     n_consistency_tasks: int
     n_valid: int
     n_judge_error: int
     n_total: int
-    overall_score: float | None
     ranked: bool
     n_tasks: int
+    n_tasks_board: int
+    n_tasks_scored: int
+    shared_basis: bool
     ci_low: float | None
     ci_high: float | None
     rank: int | None
@@ -123,9 +128,8 @@ class JudgeCheck(ApiModel):
 
 
 class JudgeFields(ApiModel):
-    """llm_judge results only; None otherwise."""
+    """Results the judge took part in; None otherwise."""
 
-    judge_clarity: float | None
     judge_reasoning: str | None
     judge_model: str | None
     judge_raw: str | None
@@ -147,8 +151,13 @@ class ResultFields(JudgeFields):
     reference_answer: str
     run_index: int
     model_answer: str | None
-    correctness_score: float | None
+    quality_score: float | None
     latency_ms: float | None
+    # Tokens of the answer; cost in USD for cloud calls only. None if not reported.
+    prompt_tokens: int | None
+    completion_tokens: int | None
+    cost_usd: float | None
+    judge_cost_usd: float | None
     status: ResultStatus
     error_message: str | None
     task_hash: str | None
@@ -157,7 +166,7 @@ class ResultFields(JudgeFields):
     finish_reason: str | None
     # Why points are missing (final_answer, unit_tests); None otherwise.
     score_note: str | None
-    failure_type: FailureType | None  # final_answer results that scored 0 only
+    failure_type: FailureType | None  # final_answer and label_match results below 5
     unit_tests: list[UnitTestCase] | None  # unit_tests results only
 
 

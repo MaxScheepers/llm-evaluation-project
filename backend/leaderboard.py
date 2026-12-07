@@ -88,19 +88,6 @@ def get_excluded_results(scope: Scope = "all", dataset: str | None = None) -> di
     return dict(row)
 
 
-def _overall_score(row: dict[str, Any]) -> float | None:
-    """
-    The overall score is the correctness (None for a model without any valid result).
-
-    Consistency is reported but not scored: every model runs with temperature 0 and a
-    fixed seed (config.GENERATION_CONFIG), so its std is close to 0 for all of them and
-    would only add a constant. It shows how deterministic a model is, nothing more.
-    Latency is reported but not scored either: local and cloud latencies are not
-    comparable (hardware, model load times).
-    """
-    return round(row["correctness"], 3) if row["correctness"] is not None else None
-
-
 def get_leaderboard(scope: Scope = "all", dataset: str | None = None) -> list[dict[str, Any]]:
     """
     Aggregate per-model stats from rows with status='ok' only, for one dataset
@@ -108,17 +95,23 @@ def get_leaderboard(scope: Scope = "all", dataset: str | None = None) -> list[di
 
     scope="all":  all runs together. scope="last": the latest completed run.
     scope=<int>:  exactly that run.
-    Correctness is the mean over tasks. latency_ms is the median over tasks. In both, a
-    task's runs and repetitions are averaged first. Consistency is the std across
-    repetitions within one run, and only for runs with >= MIN_REPS_FOR_CONSISTENCY
-    repetitions and tasks with >= 2 valid repetitions; otherwise it is None.
-    The overall score is the correctness (see _overall_score).
 
-    Each row also carries its uncertainty (see stats.py): n_tasks, a 95% bootstrap
-    interval ci_low/ci_high (None below stats.MIN_TASKS_FOR_CI tasks) and rank, where
-    models that cannot be told apart share a rank. The sort order is unchanged: ranked first, then by overall score.
+    A task's runs and repetitions are averaged first. quality_score is the mean of the
+    category means over the tasks all ranked models have (see stats.analyse_board);
+    shared_basis is False if a model had to be scored on other tasks. n_tasks counts the
+    model's tasks, n_tasks_board all tasks of the board, n_tasks_scored those in the score.
+    format_rate (rule-scored tasks: share of answers in the requested format) and
+    cost_per_1000_usd (cloud models; None if the cost is unknown) use the same tasks.
+    latency_ms is the median over the model's tasks. Consistency is the std across
+    repetitions within one run, and only for runs with >= MIN_REPS_FOR_CONSISTENCY
+    repetitions and tasks with >= 2 valid repetitions; otherwise it is None. Neither
+    latency, consistency nor cost is part of the score.
+
+    ci_low/ci_high are a 95% bootstrap interval (None below stats.MIN_TASKS_FOR_CI tasks),
+    rank comes from paired permutation tests: models that cannot be told apart share a
+    rank. Ranked models come first, each group sorted by quality_score.
     """
-    return _without_samples(_leaderboard(scope, dataset))
+    return _without_private(_leaderboard(scope, dataset))
 
 
 def get_last_run_leaderboard() -> list[dict[str, Any]]:
@@ -135,7 +128,8 @@ def get_last_run_leaderboard() -> list[dict[str, Any]]:
 
 
 def _leaderboard(scope: Scope, dataset: str | None) -> list[dict[str, Any]]:
-    """get_leaderboard, with each row's bootstrap means under _samples (for the allrounder)."""
+    """get_leaderboard, with each row's bootstrap means under _samples and its scored tasks
+    under _tasks (for the allrounder)."""
     scope_sql, params = _scope_filter(scope, dataset)
     query = f"""
         WITH base AS (
@@ -144,18 +138,6 @@ def _leaderboard(scope: Scope, dataset: str | None) -> list[dict[str, Any]]:
             FROM results r
             JOIN runs ON runs.id = r.run_id
             WHERE r.status = 'ok' AND r.correctness_score IS NOT NULL {scope_sql}
-        ),
-        per_task AS (
-            SELECT model_id, task_id,
-                   AVG(correctness_score) AS avg_correctness
-            FROM base
-            GROUP BY model_id, task_id
-        ),
-        per_model AS (
-            SELECT model_id,
-                   AVG(avg_correctness) AS correctness
-            FROM per_task
-            GROUP BY model_id
         ),
         per_run_task AS (
             -- SQLite has no STDDEV; variance = E[x^2] - E[x]^2
@@ -183,16 +165,14 @@ def _leaderboard(scope: Scope, dataset: str | None) -> list[dict[str, Any]]:
             WHERE 1 = 1 {scope_sql}
             GROUP BY r.model_id
         )
-        -- Driven by counts, not per_model: a model without a single valid result is
-        -- still listed (unranked, no scores) instead of silently disappearing.
+        -- Driven by counts: a model without a single valid result is still listed
+        -- (unranked, no scores) instead of silently disappearing.
         SELECT m.id AS model_id, m.name, m.type,
-               pm.correctness,
                c.consistency_std,
                COALESCE(c.n_consistency_tasks, 0) AS n_consistency_tasks,
                cnt.n_valid, cnt.n_judge_error, cnt.n_total
         FROM counts cnt
         JOIN models m          ON m.id = cnt.model_id
-        LEFT JOIN per_model pm ON pm.model_id = cnt.model_id
         LEFT JOIN consistency c ON c.model_id = cnt.model_id
     """
     with db.get_connection() as conn:
@@ -202,23 +182,30 @@ def _leaderboard(scope: Scope, dataset: str | None) -> list[dict[str, Any]]:
     latencies = _median_latencies(scores)
     for r in rows:
         r["latency_ms"] = latencies.get(r["model_id"])
-        r["overall_score"] = _overall_score(r)
         r["ranked"] = _has_enough_valid(r)
-    _add_uncertainty(rows, scores, dataset)
+    _add_scores(rows, scores, dataset)
     return _sort_ranked(rows)
 
 
 def _task_scores(scope: Scope, dataset: str | None) -> list[dict[str, Any]]:
     """
-    Per (model, task) of a board: score and latency averaged over runs and repetitions
-    (the same unit as per_task in get_leaderboard) and the task's category. Tasks missing
-    from the tasks table get an empty category, so they still count, as in the leaderboard.
+    Per (model, task) of a board: score, latency, cost and format share averaged over runs
+    and repetitions, and the task's category. format_ok is None for tasks without a
+    required format and for runs of older scoring versions, which did not record it.
+    Tasks missing from the tasks table get an empty category, so they still count.
     """
     scope_sql, params = _scope_filter(scope, dataset)
     query = f"""
         SELECT r.model_id, r.task_id, COALESCE(t.category, '') AS category,
-               AVG(r.correctness_score) AS score, AVG(r.latency_ms) AS latency_ms
+               AVG(r.correctness_score) AS score, AVG(r.latency_ms) AS latency_ms,
+               AVG(r.cost_usd) AS cost_usd,
+               AVG(CASE WHEN t.scoring_method IN ('final_answer', 'label_match')
+                             AND runs.scoring_version = :scoring_version
+                        THEN COALESCE(json_extract(r.score_details, '$.failure_type'), '')
+                             NOT IN ('missing_line', 'extra_text')
+                   END) AS format_ok
         FROM results r
+        JOIN runs ON runs.id = r.run_id
         LEFT JOIN tasks t ON t.id = r.task_id
         WHERE r.status = 'ok' AND r.correctness_score IS NOT NULL {scope_sql}
         GROUP BY r.model_id, r.task_id
@@ -239,42 +226,54 @@ def _median_latencies(scores: list[dict[str, Any]]) -> dict[str, float]:
     return {model_id: median(values) for model_id, values in per_model.items()}
 
 
-def _add_uncertainty(rows: list[dict[str, Any]], scores: list[dict[str, Any]], dataset: str | None) -> None:
+def _add_scores(rows: list[dict[str, Any]], scores: list[dict[str, Any]], dataset: str | None) -> None:
     """
-    Add n_tasks, ci_low, ci_high and rank to every row (see stats.py), plus
-    the private key _samples (bootstrap means, or None) that get_allrounder needs.
-    Only ranked models take part in the ranking; the others keep rank None.
+    Add quality score, coverage, format rate, cost, interval and rank to every row (see
+    stats.py), plus the private keys that get_allrounder needs. Only ranked models take
+    part in the ranking; the others keep rank None.
     """
     category = {s["task_id"]: s["category"] for s in scores}
     # Sorted, so the index sets do not depend on the order SQLite returns rows in.
     task_ids = sorted(category, key=lambda t: (category[t], t))
+    categories = np.array([category[t] for t in task_ids])
     column = {t: i for i, t in enumerate(task_ids)}
     row_of = {r["model_id"]: i for i, r in enumerate(rows)}
 
-    matrix = np.full((len(rows), len(task_ids)), np.nan)
-    for s in scores:
-        if s["model_id"] in row_of:
-            matrix[row_of[s["model_id"]], column[s["task_id"]]] = s["score"]
+    def matrix(key: str) -> np.ndarray:
+        values = np.full((len(rows), len(task_ids)), np.nan)
+        for s in scores:
+            if s["model_id"] in row_of and s[key] is not None:
+                values[row_of[s["model_id"]], column[s["task_id"]]] = s[key]
+        return values
 
-    board = stats.analyse_board(
-        matrix, [category[t] for t in task_ids], [r["ranked"] for r in rows],
-        seed=stats.board_seed(dataset),
-    )
-    for r, b in zip(rows, board):
+    quality, formats, costs = matrix("score"), matrix("format_ok"), matrix("cost_usd")
+    board = stats.analyse_board(quality, categories, [r["ranked"] for r in rows], seed=stats.board_seed(dataset))
+    for i, (r, b) in enumerate(zip(rows, board)):
+        used = ~np.isnan(b["values"])
+        r["quality_score"] = _round(b["score"])
         r["n_tasks"] = b["n_tasks"]
-        r["ci_low"] = _round(b["ci_low"])
-        r["ci_high"] = _round(b["ci_high"])
-        r["rank"] = b["rank"]
+        r["n_tasks_board"] = len(task_ids)
+        r["n_tasks_scored"] = b["n_scored"]
+        r["shared_basis"] = b["on_basis"]
+        with_format = formats[i][used & ~np.isnan(formats[i])]
+        r["format_rate"] = _round(float(with_format.mean())) if len(with_format) else None
+        # Every scored task needs a known cost, else the figure would cover other tasks.
+        known = r["type"] == "cloud" and used.any() and not np.isnan(costs[i][used]).any()
+        r["cost_per_1000_usd"] = (
+            round(float(stats.category_mean(costs[i][used], categories[used])) * 1000, 4) if known else None
+        )
+        r["ci_low"], r["ci_high"], r["rank"] = _round(b["ci_low"]), _round(b["ci_high"]), b["rank"]
         r["_samples"] = b["samples"]
+        r["_tasks"] = (b["values"], categories)
 
 
 def _round(value: float | None) -> float | None:
     return round(value, 3) if value is not None else None
 
 
-def _without_samples(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Rows as the API returns them: without the bootstrap means (internal, not JSON)."""
-    return [{k: v for k, v in r.items() if k != "_samples"} for r in rows]
+def _without_private(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rows as the API returns them: without the internal keys (not JSON)."""
+    return [{k: v for k, v in r.items() if not k.startswith("_")} for r in rows]
 
 
 def _has_enough_valid(row: dict[str, Any]) -> bool:
@@ -283,39 +282,42 @@ def _has_enough_valid(row: dict[str, Any]) -> bool:
     only the tasks that worked, which may be the easy ones (survivorship bias).
     Judge errors do not count against the model: the judge failed, not the model.
     """
-    if row["correctness"] is None:
+    if not row["n_valid"]:
         return False
     judged = row["n_total"] - row["n_judge_error"]
     return judged > 0 and row["n_valid"] / judged >= MIN_VALID_SHARE
 
 
 def _sort_ranked(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Ranked models first, each group by overall score (models without a score last)."""
-    return sorted(rows, key=lambda r: (not r["ranked"], r["overall_score"] is None, -(r["overall_score"] or 0.0)))
+    """Ranked models first, each group by quality score (models without a score last)."""
+    return sorted(rows, key=lambda r: (not r["ranked"], r["quality_score"] is None, -(r["quality_score"] or 0.0)))
 
 
 def get_model_detail(model_id: str, scope: Scope = "all", dataset: str | None = None) -> dict[str, Any]:
     """
-    Per-category scores (ok rows only) and all individual results for one model,
+    Per-category scores (ok rows only, each task's runs and repetitions averaged first, as
+    in the leaderboard) over all of the model's tasks, and all its individual results,
     restricted to the same dataset and scope as the leaderboard.
     """
     scope_sql, params = _scope_filter(scope, dataset)
     params["model_id"] = model_id
     with db.get_connection() as conn:
         cat_rows = conn.execute(
-            f"""SELECT t.category, ROUND(AVG(r.correctness_score), 3) AS avg_score
-                FROM results r JOIN tasks t ON t.id = r.task_id
-                WHERE r.model_id = :model_id AND r.status = 'ok' {scope_sql}
-                GROUP BY t.category""",
+            f"""SELECT category, ROUND(AVG(task_score), 3) AS avg_score
+                FROM (SELECT t.category, AVG(r.correctness_score) AS task_score
+                      FROM results r JOIN tasks t ON t.id = r.task_id
+                      WHERE r.model_id = :model_id AND r.status = 'ok' {scope_sql}
+                      GROUP BY t.category, r.task_id)
+                GROUP BY category""",
             params,
         ).fetchall()
 
         task_rows = conn.execute(
             f"""SELECT r.task_id, t.category, t.prompt, t.reference_answer,
                        r.run_id, r.run_index, r.model_answer,
-                       r.correctness_score, r.latency_ms,
+                       r.correctness_score AS quality_score, r.latency_ms,
+                       r.prompt_tokens, r.completion_tokens, r.cost_usd, r.judge_cost_usd,
                        r.status, r.error_message, r.score_details, r.finish_reason,
-                       r.judge_clarity,
                        r.judge_reasoning, r.judge_model, r.judge_raw,
                        r.task_hash, t.scoring_method, t.tests, t.rubric
                 FROM results r JOIN tasks t ON t.id = r.task_id
@@ -353,17 +355,14 @@ def get_allrounder() -> list[dict[str, Any]]:
 
     It covers all comparable runs. A single run, the last one included, belongs to one
     dataset, so it has no allrounder.
-    The overall score is the averaged correctness, as in the leaderboard. Consistency is
-    averaged only if the model has it in every dataset. A model is ranked only if it has
-    results in every dataset and enough valid results in each.
+    Consistency and cost are averaged only if the model has them in every dataset. A model
+    is ranked only if it has results in every dataset and enough valid results in each.
 
     Uncertainty: the b-th allrounder mean of a model is the average of its b-th
-    per-dataset bootstrap means (each dataset keeps its own shared index sets, so the
-    comparison stays paired); ci and rank come from these as in the leaderboard. A model
-    gets them only if it has bootstrap means in every dataset (stats.MIN_TASKS_FOR_CI
-    tasks each; pass/fail models have them too, Wilson only changes the shown range);
-    otherwise ci and rank are None and it is
-    listed in score order without a rank number.
+    per-dataset bootstrap means; the ranks come from paired permutation tests over the
+    tasks of all datasets, each dataset weighted equally. A model gets them only if it has
+    bootstrap means in every dataset (stats.MIN_TASKS_FOR_CI tasks each); otherwise ci and
+    rank are None and it is listed in score order without a rank number.
     """
     boards = [rows for rows in (_leaderboard("all", d) for d in _datasets_with_results()) if rows]
     by_model: dict[str, list[dict[str, Any]]] = {}
@@ -376,20 +375,22 @@ def get_allrounder() -> list[dict[str, Any]]:
         present = [v for v in values if v is not None]
         return sum(present) / len(present) if present else None
 
-    def complete(rs: list[dict[str, Any]]) -> bool:
-        return len(rs) == len(boards) and all(r["consistency_std"] is not None for r in rs)
+    def complete(rs: list[dict[str, Any]], key: str) -> float | None:
+        """Mean over the datasets, only if every dataset has a value."""
+        values = [r[key] for r in rs]
+        return mean(values) if len(rs) == len(boards) and None not in values else None
 
-    result = []
-    samples: list[np.ndarray | None] = []
+    result, samples, tasks = [], [], []
     for model_id, rs in by_model.items():
-        stds = [r["consistency_std"] for r in rs]
         row = {
             "model_id": model_id,
             "name": rs[0]["name"],
             "type": rs[0]["type"],
-            "correctness": mean([r["correctness"] for r in rs]),
+            "quality_score": _round(mean([r["quality_score"] for r in rs])),
+            "format_rate": _round(mean([r["format_rate"] for r in rs])),
+            "cost_per_1000_usd": complete(rs, "cost_per_1000_usd"),
             "latency_ms": mean([r["latency_ms"] for r in rs]),
-            "consistency_std": mean(stds) if complete(rs) else None,
+            "consistency_std": complete(rs, "consistency_std"),
             "n_consistency_tasks": sum(r["n_consistency_tasks"] for r in rs),
             "n_valid": sum(r["n_valid"] for r in rs),
             "n_judge_error": sum(r["n_judge_error"] for r in rs),
@@ -398,12 +399,16 @@ def get_allrounder() -> list[dict[str, Any]]:
             "n_datasets_total": len(boards),
             "ranked": len(rs) == len(boards) and all(r["ranked"] for r in rs),
             "n_tasks": sum(r["n_tasks"] for r in rs),
+            "n_tasks_board": sum(board[0]["n_tasks_board"] for board in boards),
+            "n_tasks_scored": sum(r["n_tasks_scored"] for r in rs),
+            "shared_basis": all(r["shared_basis"] for r in rs),
         }
-        row["overall_score"] = _overall_score(row)
         result.append(row)
         samples.append(_allrounder_samples(rs, len(boards)))
+        # In board order for every model, so that pairs line up dataset by dataset.
+        tasks.append([r["_tasks"] for r in rs] if len(rs) == len(boards) else None)
 
-    uncertainty = stats.analyse_allrounder(samples, [r["ranked"] for r in result])
+    uncertainty = stats.analyse_allrounder(samples, [r["ranked"] and r["shared_basis"] for r in result], tasks)
     for row, u in zip(result, uncertainty):
         row["ci_low"], row["ci_high"], row["rank"] = _round(u["ci_low"]), _round(u["ci_high"]), u["rank"]
     return _sort_ranked(result)

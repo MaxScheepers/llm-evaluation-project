@@ -19,7 +19,7 @@ interface AggregatedTask {
   category: string;
   prompt: string;
   /** null when no result of this task is valid (status "ok"). */
-  avg_correctness: number | null;
+  avg_quality: number | null;
   avg_latency_ms: number | null;
   n_valid: number;
   n_total: number;
@@ -28,12 +28,12 @@ interface AggregatedTask {
 // Only rows with status "ok" enter the averages. Failed rows have null values and
 // must not be counted as zeros.
 function aggregateTasks(detail: ModelDetail): AggregatedTask[] {
-  const map = new Map<string, { sum_c: number; sum_l: number; valid: number; total: number; category: string; prompt: string }>();
+  const map = new Map<string, { sum_q: number; sum_l: number; valid: number; total: number; category: string; prompt: string }>();
   for (const r of detail.task_results) {
-    const entry = map.get(r.task_id) ?? { sum_c: 0, sum_l: 0, valid: 0, total: 0, category: r.category, prompt: r.prompt };
+    const entry = map.get(r.task_id) ?? { sum_q: 0, sum_l: 0, valid: 0, total: 0, category: r.category, prompt: r.prompt };
     entry.total += 1;
-    if (r.status === "ok" && r.correctness_score !== null && r.latency_ms !== null) {
-      entry.sum_c += r.correctness_score;
+    if (r.status === "ok" && r.quality_score !== null && r.latency_ms !== null) {
+      entry.sum_q += r.quality_score;
       entry.sum_l += r.latency_ms;
       entry.valid += 1;
     }
@@ -43,7 +43,7 @@ function aggregateTasks(detail: ModelDetail): AggregatedTask[] {
     task_id,
     category: v.category,
     prompt: v.prompt,
-    avg_correctness: v.valid > 0 ? v.sum_c / v.valid : null,
+    avg_quality: v.valid > 0 ? v.sum_q / v.valid : null,
     avg_latency_ms: v.valid > 0 ? v.sum_l / v.valid : null,
     n_valid: v.valid,
     n_total: v.total,
@@ -113,7 +113,7 @@ function ModelDetailView({ modelId }: { modelId: string }) {
                           <div className="w-48 truncate xl:w-72">{t.prompt}</div>
                         </td>
                         <td className="px-4 py-3 text-right font-medium text-indigo-300">
-                          {fmt(t.avg_correctness)}
+                          {fmt(t.avg_quality)}
                           <TestCount results={detail.task_results.filter((r) => r.task_id === t.task_id)} />
                         </td>
                         <td className="px-4 py-3 text-right text-gray-300">

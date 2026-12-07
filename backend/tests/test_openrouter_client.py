@@ -88,10 +88,8 @@ def test_strict_schema_closes_objects_and_drops_bounds():
     strict = llm_judge._strict_schema(schema)
     assert strict["additionalProperties"] is False
     assert strict["properties"]["s1"]["additionalProperties"] is False
-    assert strict["properties"]["clarity"] == {"type": "integer"}
     # the original schema, which Ollama gets, is untouched
     assert "additionalProperties" not in schema
-    assert schema["properties"]["clarity"]["minimum"] == 1
 
 
 def test_openrouter_judge_call_sends_schema_seed_and_model(monkeypatch):
@@ -124,13 +122,30 @@ def test_judge_uses_the_configured_provider(monkeypatch):
 
     async def fake_openrouter(prompt, schema):
         used.append("openrouter")
-        return ('{"s1": {"evidence": "e", "applies": true}, "clarity": 5}')
+        return '{"s1": {"evidence": "e", "applies": true}}'
 
     monkeypatch.setattr(llm_judge, "JUDGE_PROVIDER", "openrouter")
     monkeypatch.setattr(llm_judge, "_openrouter_judge_call", fake_openrouter)
     result = asyncio.run(llm_judge.judge("q", {"must": ["a"], "must_not": []}, "answer"))
     assert used == ["openrouter"]
     assert result.score == 5.0
+
+
+def test_cloud_judge_cost_is_attached_to_the_result(monkeypatch):
+    async def chat(payload):
+        return {"choices": [{"message": {"content": '{"s1": {"evidence": "e", "applies": true}}'}}],
+                "usage": {"prompt_tokens": 9, "completion_tokens": 3, "cost": 0.004}}
+
+    monkeypatch.setattr(llm_judge, "JUDGE_PROVIDER", "openrouter")
+    monkeypatch.setattr(llm_judge, "openrouter_chat", chat)
+    result = asyncio.run(llm_judge.judge("q", {"must": ["a"], "must_not": []}, "answer"))
+    assert result.cost_usd == 0.004
+
+
+def test_usage_of_reads_tokens_and_cost():
+    data = {"usage": {"prompt_tokens": 9, "completion_tokens": 3, "cost": 0.004}}
+    assert openrouter_client.usage_of(data) == {"prompt_tokens": 9, "completion_tokens": 3, "cost_usd": 0.004}
+    assert openrouter_client.usage_of({}) == {"prompt_tokens": None, "completion_tokens": None, "cost_usd": None}
 
 
 def test_cloud_judge_needs_no_warm_up(monkeypatch):

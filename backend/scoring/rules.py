@@ -1,12 +1,19 @@
 """
-Scoring by fixed rules, without any model: final_answer (factual and reasoning tasks)
-and label_match (classification tasks).
+Scoring by fixed rules: final_answer (factual and reasoning tasks) and label_match
+(classification tasks). A right value in the right format scores 5. The rules decide this
+without any model, as well as a clearly formatted wrong value (0). For every other reply the
+judge reads which value it commits to (see llm_judge.extract_answer), and score_extracted
+compares that value: 3 if it is right although the format is not, else 0.
 """
 
 import re
 from decimal import Decimal
 
 from .base import ScoredAnswer, clip
+
+FULL_SCORE = 5.0
+# The right value in the wrong format.
+FORMAT_SCORE = 3.0
 
 # ---------------------------------------------------------------------------
 # Label match (classification tasks)
@@ -21,18 +28,29 @@ def _normalise(text: str) -> str:
     return text
 
 
-def label_match(reference: str, model_answer: str) -> float:
-    """
-    Return 5.0 only if the whole normalised answer is one of the allowed labels ("|"-separated).
-    An answer that names several labels ("not payments but fraud") does not count as a
-    hit: a classifier has to commit to one.
-    """
-    def norm(text: str) -> str:
-        # "account_access", "Account access" and "account-access." are the same label
-        return _normalise(text.replace("_", " ").replace("-", " "))
+def _norm_label(text: str) -> str:
+    """"account_access", "Account access" and "account-access." are the same label."""
+    return _normalise(text.replace("_", " ").replace("-", " "))
 
-    allowed = {r for r in (norm(a) for a in reference.split("|")) if r}
-    return 5.0 if norm(model_answer) in allowed else 0.0
+
+def _allowed_labels(reference: str) -> set[str]:
+    return {r for r in (_norm_label(a) for a in reference.split("|")) if r}
+
+
+def label_match(reference: str, model_answer: str) -> ScoredAnswer:
+    """
+    5.0 only if the whole normalised answer is one of the allowed labels ("|"-separated).
+    A single word that is no allowed label is a wrong label (0). A longer reply is a format
+    failure with a preliminary 0: whether it commits to the right label needs
+    score_extracted, so that "not payments but fraud" is read as a whole.
+    """
+    if _norm_label(model_answer) in _allowed_labels(reference):
+        return ScoredAnswer(FULL_SCORE)
+    words = model_answer.split()
+    if len(words) == 1:
+        return ScoredAnswer(0.0, note=f"label {clip(words[0])!r} does not match the reference",
+                            failure_type="wrong_value")
+    return ScoredAnswer(0.0, note="the reply is not a single allowed label", failure_type="extra_text")
 
 
 # ---------------------------------------------------------------------------
@@ -76,25 +94,11 @@ def _normalise_value(text: str) -> str | Decimal:
     return text.removeprefix("the ")
 
 
-def _starts_with_value(value: str, expected: str | Decimal) -> bool:
-    """True if the answer line starts with the expected value and goes on with other text.
-    This only classifies a failure; it never changes a score."""
-    text = " ".join(value.lower().replace("\u2212", "-").split()).strip(" \"'*_`")
-    if isinstance(expected, Decimal):
-        number = re.match(rf"([+-]?)[$€£]? ?({_NUMBER.pattern.removeprefix('[+-]?')})", text)
-        if not number or Decimal(number[1] + re.sub(r"[ ,]", "", number[2])) != expected:
-            return False
-        # A unit or an explanation may follow; "5/8" or "5.2.1" is a different value.
-        return bool(re.match(r"[\s(%;,:a-z]|\.(?!\d)", text[number.end():]))
-    text = _normalise_value(text)
-    return isinstance(text, str) and bool(re.match(rf"{re.escape(expected)}(?!\w)", text))
-
-
 def final_answer(reference: str, model_answer: str) -> ScoredAnswer:
     """
-    5.0 if the final answer equals the reference (alternatives separated by "|"), else 0.0
-    with the reason in `note` and its kind in `failure_type`. A reply without the answer
-    line scores 0: the method also measures whether a model follows the requested format.
+    5.0 if the value on the answer line equals the reference (alternatives separated by "|").
+    Else a preliminary 0.0 with the reason in `note` and its kind in `failure_type`; unless
+    needs_extraction says no, score_extracted decides the final score.
     """
     value = final_answer_value(model_answer)
     if value is None:
@@ -103,7 +107,61 @@ def final_answer(reference: str, model_answer: str) -> ScoredAnswer:
     allowed = [_normalise_value(r) for r in reference.split("|") if r.strip()]
     actual = _normalise_value(value)
     if actual in allowed:
-        return ScoredAnswer(5.0)
-    extra = any(_starts_with_value(value, reference) for reference in allowed)
+        return ScoredAnswer(FULL_SCORE)
+    # A bare number where a number is expected is a clearly formatted wrong value.
+    if isinstance(actual, Decimal) and all(isinstance(a, Decimal) for a in allowed):
+        failure = "wrong_value"
+    else:
+        failure = "extra_text"
     return ScoredAnswer(0.0, note=f"final answer {clip(value)!r} does not match the reference",
-                        failure_type="extra_text" if extra else "wrong_value")
+                        failure_type=failure)
+
+
+# ---------------------------------------------------------------------------
+# Format failures: compare the value the judge read
+# ---------------------------------------------------------------------------
+
+def needs_extraction(result: ScoredAnswer) -> bool:
+    """True if a rule result can only be finished with the value the judge reads."""
+    return result.failure_type in ("missing_line", "extra_text")
+
+
+def _mentions(text: str, expected: str | Decimal) -> bool:
+    """True if `text` literally holds the expected value (as a number, or as whole words)."""
+    text = " ".join(text.lower().replace("\u2212", "-").split())
+    if isinstance(expected, Decimal):
+        return any(Decimal(re.sub(r"[ ,]", "", found)) == expected for found in _NUMBER.findall(text))
+    text = re.sub(r"(?<!\d)\.|\.(?!\d)", "", text)
+    return bool(re.search(rf"(?<!\w){re.escape(expected)}(?!\w)", text))
+
+
+def score_extracted(method: str, reference: str, model_answer: str, value: str | None) -> ScoredAnswer:
+    """
+    The final score of a reply the rules could not finish, from the value the judge read
+    (None: the reply commits to no answer). The right value counts only if it is literally
+    in the reply (final_answer with an answer line: on that line), so a judge that answers
+    the task itself cannot give points.
+    """
+    if method == "final_answer":
+        line = final_answer_value(model_answer)
+        allowed = [_normalise_value(r) for r in reference.split("|") if r.strip()]
+        read = None if value is None else _normalise_value(value)
+        source = model_answer if line is None else line
+        right = read in allowed and _mentions(source, read)
+        if line is None:
+            failure = "missing_line"
+        elif not right and read is not None and _normalise_value(line) == read:
+            failure = "wrong_value"  # the line holds the value alone, and it is wrong
+        else:
+            failure = "extra_text"
+    elif method == "label_match":
+        read = None if value is None else _norm_label(value)
+        right = read in _allowed_labels(reference) and _mentions(_norm_label(model_answer), read)
+        failure = "wrong_value" if not right and read == _norm_label(model_answer) else "extra_text"
+    else:
+        raise ValueError(f"No extraction for method {method!r}")
+
+    if right:
+        return ScoredAnswer(FORMAT_SCORE, note=f"right value {clip(value)!r}, wrong format", failure_type=failure)
+    said = "no committed answer" if value is None else f"answer read: {clip(value)!r}"
+    return ScoredAnswer(0.0, note=f"does not match the reference ({said})", failure_type=failure)

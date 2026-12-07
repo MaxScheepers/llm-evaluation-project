@@ -35,10 +35,15 @@ export interface ModelRow {
   model_id: string;
   name: string;
   type: "local" | "cloud";
-  /** null when the model has no valid result at all (it is then listed unranked). */
-  correctness: number | null;
+  /** 0-5: mean of the category means over the tasks all ranked models have.
+   *  null when the model has no valid result at all (it is then listed unranked). */
+  quality_score: number | null;
+  /** Rule-scored tasks: share of answers in the requested format (0-1). null without such tasks. */
+  format_rate: number | null;
+  /** USD per 1000 tasks. Cloud models only; null for local models or unknown cost. */
+  cost_per_1000_usd: number | null;
   latency_ms: number | null;
-  /** Std across repetitions: a determinism check, not part of overall_score.
+  /** Std across repetitions: a determinism check, not part of quality_score.
    *  null when no run with >= 3 repetitions has a task with >= 2 valid repetitions. */
   consistency_std: number | null;
   n_consistency_tasks: number;
@@ -47,17 +52,22 @@ export interface ModelRow {
   /** Results the judge could not score. They do not count against the model's rank. */
   n_judge_error: number;
   n_total: number;
-  overall_score: number | null;
   /** false when too many results failed (or, in the allrounder, a dataset is missing):
    *  the model is listed after the ranked ones and gets no rank number. */
   ranked: boolean;
-  /** Tasks with a valid score (after averaging runs and repetitions); allrounder: summed. */
+  /** Tasks of this model with a valid result; allrounder: summed. */
   n_tasks: number;
-  /** 95% bootstrap range of overall_score over tasks. null below 10 tasks
+  /** All tasks with a result on this board. */
+  n_tasks_board: number;
+  /** Tasks the quality score is computed from. */
+  n_tasks_scored: number;
+  /** false: no task shared with all ranked models, so the score covers other tasks. */
+  shared_basis: boolean;
+  /** 95% bootstrap range of quality_score over tasks. null below 10 tasks
    *  (allrounder: unless every dataset has a bootstrap range). */
   ci_low: number | null;
   ci_high: number | null;
-  /** 1 + number of models clearly better (paired bootstrap). Equal ranks are ties.
+  /** 1 + number of models clearly better (paired permutation test). Equal ranks are ties.
    *  null for unranked models (and, in the allrounder, models without a range). */
   rank: number | null;
   /** Allrounder only: how many datasets the average covers. */
@@ -75,8 +85,8 @@ export interface ExcludedResults {
 
 export type ResultStatus = "ok" | "error" | "judge_error";
 
-/** Why a final_answer result scored 0. "extra_text": the answer line starts with an accepted
- *  value but says more; it may still be wrong. */
+/** Why a final_answer or label_match result lost points. "missing_line" and "extra_text" are
+ *  format failures (3 points with the right value, else 0). */
 export type FailureType = "missing_line" | "extra_text" | "wrong_value";
 
 export interface UnitTestCase {
@@ -93,9 +103,8 @@ export interface JudgeCheck {
   evidence: string;
 }
 
-/** Judge data of one result (llm_judge tasks only; null otherwise). */
+/** Judge data of one result; null unless the judge took part. */
 export interface JudgeFields {
-  judge_clarity: number | null;
   judge_reasoning: string | null;
   judge_model: string | null;
   judge_raw: string | null;
@@ -114,8 +123,12 @@ export interface ModelDetail {
     run_index: number;
     model_answer: string | null;
     /** null for rows that failed (status is not "ok"). */
-    correctness_score: number | null;
+    quality_score: number | null;
     latency_ms: number | null;
+    prompt_tokens: number | null;
+    completion_tokens: number | null;
+    cost_usd: number | null;
+    judge_cost_usd: number | null;
     status: ResultStatus;
     error_message: string | null;
     /** true when the task was edited after this result was made. */
@@ -163,8 +176,12 @@ export interface RunResult extends JudgeFields {
   reference_answer: string;
   run_index: number;
   model_answer: string | null;
-  correctness_score: number | null;
+  quality_score: number | null;
   latency_ms: number | null;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  cost_usd: number | null;
+  judge_cost_usd: number | null;
   status: ResultStatus;
   error_message: string | null;
   task_hash: string | null;
@@ -221,6 +238,8 @@ export interface RunPlan {
   repetitions: number;
   evaluations: number;
   judge_calls: number;
+  /** Upper limit of extra judge calls for badly formatted answers. */
+  max_extraction_calls: number;
 }
 
 /** A failed request. status is null when no answer came back (backend down, network). */

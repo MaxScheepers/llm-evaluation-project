@@ -8,31 +8,33 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:  # only for the annotations: both modules import from this one
-    from .llm_judge import JudgeResult
+    from .llm_judge import Extraction, JudgeResult
     from .unit_tests import UnitTestOutcome
 
 # Max characters of a model's value, a test or an error message in a note.
 CLIP_CHARS = 200
 
 
-# Why a final_answer result scored 0:
-#   missing_line  the reply does not end with an "Answer: <value>" line
-#   extra_text    the line starts with an accepted value but says more ("60 km/h"). The
-#                 answer may still be wrong ("Canberra or Sydney").
-#   wrong_value   anything else
+# Why a final_answer or label_match result lost points:
+#   missing_line  the reply does not end with an "Answer: <value>" line (final_answer only)
+#   extra_text    the answer line (label_match: the reply) says more than the value
+#   wrong_value   the format is right, the value is not
+# The first two are format failures: they score 3 with the right value and 0 otherwise.
 FailureType = Literal["missing_line", "extra_text", "wrong_value"]
+FORMAT_FAILURES = ("missing_line", "extra_text")
 
 
 @dataclass
 class ScoredAnswer:
-    """A score plus the details of the method: the judge's verdict (llm_judge), the test
-    outcome (unit_tests), why points are missing (note; final_answer and unit_tests) and
-    the kind of failure (final_answer)."""
+    """A score plus the details of the method: the judge's verdict (llm_judge), what the
+    judge read from a badly formatted answer (extraction), the test outcome (unit_tests),
+    why points are missing (note) and the kind of failure (final_answer, label_match)."""
     score: float
     judge: JudgeResult | None = None
     tests: UnitTestOutcome | None = None
     note: str | None = None
     failure_type: FailureType | None = None
+    extraction: Extraction | None = None
 
     def details(self) -> dict[str, Any] | None:
         """What a result stores as score_details; None if there is nothing beyond the

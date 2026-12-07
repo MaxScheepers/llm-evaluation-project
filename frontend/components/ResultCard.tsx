@@ -1,5 +1,5 @@
 import { FailureType, JudgeFields, ResultStatus, UnitTestCase } from "@/lib/api";
-import { fmt } from "@/lib/format";
+import { fmt, fmtUsd } from "@/lib/format";
 import { Block, TEXT_BLOCK } from "@/components/ui";
 
 /** What both the model page and the run page need to show one result in full. */
@@ -9,8 +9,12 @@ export interface ResultLike extends JudgeFields {
   prompt: string;
   reference_answer: string;
   model_answer: string | null;
-  correctness_score: number | null;
+  quality_score: number | null;
   latency_ms: number | null;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  cost_usd: number | null;
+  judge_cost_usd: number | null;
   status: ResultStatus;
   error_message: string | null;
   task_changed: boolean;
@@ -22,7 +26,7 @@ export interface ResultLike extends JudgeFields {
 
 const FAILURE_LABEL: Record<FailureType, string> = {
   missing_line: "no answer line",
-  extra_text: "extra text after the value",
+  extra_text: "more than the value alone",
   wrong_value: "wrong value",
 };
 
@@ -62,9 +66,14 @@ export default function ResultCard({ r, showPrompt = true }: { r: ResultLike; sh
       </Block>
 
       <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-gray-400">
-        <span>Score: <span className="text-indigo-300">{fmt(r.correctness_score)}</span></span>
+        <span>Score: <span className="text-indigo-300">{fmt(r.quality_score)}</span></span>
         <span>Latency: {r.latency_ms === null ? "–" : `${r.latency_ms.toFixed(0)} ms`}</span>
         <span>Repetition: {r.run_index + 1}</span>
+        {r.prompt_tokens !== null && r.completion_tokens !== null && (
+          <span>Tokens: {r.prompt_tokens} in, {r.completion_tokens} out</span>
+        )}
+        {r.cost_usd !== null && <span>Cost: {fmtUsd(r.cost_usd)}</span>}
+        {r.judge_cost_usd !== null && <span>Judge cost: {fmtUsd(r.judge_cost_usd)}</span>}
         {r.run_id !== undefined && <span>Run: #{r.run_id}</span>}
       </div>
 
@@ -104,9 +113,9 @@ export default function ResultCard({ r, showPrompt = true }: { r: ResultLike; sh
       {hasJudge && (
         <Block label={`Judge${r.judge_model ? ` (${r.judge_model})` : ""}`}>
           <div className="space-y-2">
-            <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-gray-400">
-              <span>Clarity (1–5): {fmt(r.judge_clarity, 0)}</span>
-            </div>
+            {!r.judge_checks && r.judge_model !== null && r.status === "ok" && (
+              <p className="text-xs text-gray-400">The answer missed the format, so the judge read which value it commits to.</p>
+            )}
             {r.judge_checks && (
               <ul className={`${TEXT_BLOCK} space-y-2`}>
                 {r.judge_checks.map((c, i) => (

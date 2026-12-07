@@ -26,13 +26,5 @@ Rules:
 - Offering or asking for something counts, also when it is phrased politely or as a question.
 - For each statement, first write the evidence: quote the part of the reply that decides it, and what the task says about it if relevant. If there is no such part, say so. Keep it short. End the evidence with "So the statement applies." or "So the statement does not apply." The value of "applies" must match that sentence.
 
-Finally rate only how clear the reply is, not whether it is correct or complete:
-- 5: Concise, well-structured, easy to follow. No unnecessary text. The format fits the task.
-- 4: Clear. Minor padding or slightly awkward wording.
-- 3: Understandable, but disorganized, overly long, or repetitive.
-- 2: Hard to follow. Contradicts itself or buries the answer.
-- 1: Incoherent or unreadable.
-A reply that is much longer than the task asks for is not a 5.
-
-Respond with JSON: one entry per statement, named like the statement, then clarity:
-{{"s1": {{"evidence": "<quote or short explanation>", "applies": <true or false>}}, "clarity": <integer 1-5>}}
+Respond with JSON: one entry per statement, named like the statement:
+{{"s1": {{"evidence": "<quote or short explanation>", "applies": <true or false>}}}}

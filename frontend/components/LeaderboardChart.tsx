@@ -19,9 +19,9 @@ interface Props {
 export default function LeaderboardChart({ data }: Props) {
   // Only ranked models: the chart reads as a ranking, the table lists the rest greyed out.
   const chartData = data
-    .filter((m) => m.ranked && m.overall_score !== null)
+    .filter((m) => m.ranked && m.quality_score !== null)
     .map((m) => {
-      const score = m.overall_score ?? 0;
+      const score = m.quality_score ?? 0;
       return {
         name: m.name,
         score: Number(score.toFixed(2)),
@@ -37,7 +37,7 @@ export default function LeaderboardChart({ data }: Props) {
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 p-4">
       <h2 className="mb-4 text-sm font-medium text-gray-400 uppercase tracking-wider">
-        Overall Score
+        Quality Score
       </h2>
       <p className="-mt-3 mb-3 text-xs text-gray-500">
         Whiskers: 95% range for the mean if other, similar tasks of the same categories had been

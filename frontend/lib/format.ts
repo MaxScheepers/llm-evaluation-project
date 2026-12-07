@@ -5,6 +5,18 @@ export function fmt(n: number | null, digits = 2): string {
   return n === null ? "–" : n.toFixed(digits);
 }
 
+/** A cost in USD; small amounts keep enough digits to differ from zero. "–" when unknown. */
+export function fmtUsd(n: number | null): string {
+  if (n === null) return "–";
+  if (n === 0) return "$0";
+  return n >= 0.01 ? `$${n.toFixed(2)}` : `$${n.toPrecision(2)}`;
+}
+
+/** A share from 0 to 1 as a percentage; "–" when there is none. */
+export function fmtPercent(n: number | null): string {
+  return n === null ? "–" : `${Math.round(n * 100)}%`;
+}
+
 /**
  * The backend stores times with SQLite's datetime('now'): UTC, "YYYY-MM-DD HH:MM:SS",
  * without a zone. Parsed as it is, a browser would read it as local time (or not at all).

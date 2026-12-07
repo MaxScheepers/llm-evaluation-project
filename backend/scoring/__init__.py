@@ -3,11 +3,12 @@ Scoring methods for evaluating model answers against reference answers.
 
 Every method returns a score on the same 0–5 scale, where 0 means "wrong" and 5 "fully right":
   - final_answer:         the value on the reply's last line "Answer: <value>" must equal the
-                          reference → 0 or 5
-  - label_match:          the whole normalised answer must be an allowed label → 0 or 5
-  - llm_judge:            a local Ollama LLM answers, in one call, a yes/no question per
-                          checklist item of the task ("must" / "must_not") and rates clarity;
-                          the code computes the score from these verdicts (see llm_judge.judge_score) → 0–5
+                          reference → 5; right value in the wrong format → 3; else 0
+  - label_match:          the whole normalised answer must be an allowed label → 5; the reply
+                          commits to the right label but says more → 3; else 0
+  - llm_judge:            a judge LLM answers, in one call, a yes/no question per checklist
+                          item of the task ("must" / "must_not"); the code computes the score
+                          from these verdicts (see llm_judge.judge_score) → 0–5
   - unit_tests:           run the model's code against the task's asserts (pass@1, like
                           HumanEval) → passed / total × 5
 
@@ -27,19 +28,36 @@ models we chose ourselves; do not use it for untrusted input.
 """
 
 from .base import ScoredAnswer
-from .llm_judge import JUDGE_PROMPT_HASH, JudgeError, JudgeResult, judge, judge_checks, warm_up_judge
-from .rules import final_answer, label_match
+from .llm_judge import (
+    JUDGE_PROMPT_HASH,
+    Extraction,
+    JudgeError,
+    JudgeResult,
+    extract_answer,
+    judge,
+    judge_checks,
+    warm_up_judge,
+)
+from .rules import final_answer, label_match, needs_extraction, score_extracted
 from .unit_tests import UnitTestOutcome, run_unit_tests, unit_test_score
 
+# Methods that call the judge: llm_judge always, the rule methods for format failures.
+RULE_METHODS = ("final_answer", "label_match")
+JUDGE_METHODS = ("llm_judge", *RULE_METHODS)
+
 __all__ = [
+    "JUDGE_METHODS",
     "JUDGE_PROMPT_HASH",
+    "RULE_METHODS",
     "SCORING_METHODS",
     "SCORING_VERSION",
+    "Extraction",
     "JudgeError",
     "JudgeResult",
     "ScoredAnswer",
     "UnitTestOutcome",
     "judge_checks",
+    "may_call_judge",
     "score_detailed",
     "warm_up_judge",
 ]
@@ -52,9 +70,22 @@ __all__ = [
 # v4: summaries scored by the LLM judge instead of embedding similarity.
 # v5: judge answers per-task checklists and the code computes the score; factual and
 #     reasoning tasks compare only the final answer line; embedding similarity removed.
-SCORING_VERSION = 5
+# v6: no clarity grade in the judge score; final_answer and label_match give 3 points for
+#     the right value in the wrong format.
+SCORING_VERSION = 6
 
 SCORING_METHODS = ("final_answer", "label_match", "llm_judge", "unit_tests")
+
+
+def _rule_result(method: str, reference: str, model_answer: str) -> ScoredAnswer:
+    return (final_answer if method == "final_answer" else label_match)(reference, model_answer)
+
+
+def may_call_judge(method: str, reference: str, model_answer: str) -> bool:
+    """True if scoring this answer calls the judge, so the caller can reserve a slot."""
+    if method in RULE_METHODS:
+        return needs_extraction(_rule_result(method, reference, model_answer))
+    return method == "llm_judge"
 
 
 async def score_detailed(
@@ -67,14 +98,19 @@ async def score_detailed(
 ) -> ScoredAnswer:
     """
     Dispatch to the correct scoring method. The score is always a float in [0, 5].
-    For llm_judge the judge's details come along, for unit_tests the test outcome.
+    For llm_judge the judge's details come along, for a format failure of a rule method
+    what the judge read (JudgeError if that fails), for unit_tests the test outcome.
     `tests` (asserts as source lines) is needed by unit_tests only, `rubric` (the
     checklist) by llm_judge only.
     """
-    if method == "final_answer":
-        return final_answer(reference, model_answer)
-    elif method == "label_match":
-        return ScoredAnswer(label_match(reference, model_answer))
+    if method in RULE_METHODS:
+        result = _rule_result(method, reference, model_answer)
+        if not needs_extraction(result):
+            return result
+        extraction = await extract_answer(question, model_answer)
+        result = score_extracted(method, reference, model_answer, extraction.value)
+        result.extraction = extraction
+        return result
     elif method == "llm_judge":
         if not rubric or not rubric.get("must"):
             raise ValueError("Scoring method 'llm_judge' needs a checklist with 'must' items")

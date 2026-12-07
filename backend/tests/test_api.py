@@ -77,23 +77,23 @@ def test_unknown_dataset_is_404(client):
 
 def test_leaderboard_of_one_dataset(client):
     rows = client.get("/results?dataset=hard&scope=all").json()
-    assert rows[0]["correctness"] == 2.0
+    assert rows[0]["quality_score"] == 2.0
 
 
 def test_leaderboard_without_dataset_is_the_allrounder(client):
     rows = client.get("/results?scope=all").json()
-    assert rows[0]["correctness"] == pytest.approx(3.0)  # (4.0 + 2.0) / 2
+    assert rows[0]["quality_score"] == pytest.approx(3.0)  # (4.0 + 2.0) / 2
     assert rows[0]["n_datasets"] == 2
 
 
 def test_leaderboard_last_without_dataset_is_only_the_newest_run(client):
     rows = client.get("/results?scope=last").json()
-    assert rows[0]["correctness"] == 2.0  # the "hard" run is the newest
+    assert rows[0]["quality_score"] == 2.0  # the "hard" run is the newest
     assert "n_datasets" not in rows[0]
 
 
 def test_leaderboard_for_a_single_run(client):
-    assert client.get("/results?dataset=basic&run=1").json()[0]["correctness"] == 4.0
+    assert client.get("/results?dataset=basic&run=1").json()[0]["quality_score"] == 4.0
 
 
 def test_a_run_without_dataset_is_rejected(client):

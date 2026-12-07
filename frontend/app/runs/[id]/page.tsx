@@ -3,7 +3,7 @@
 import { Fragment, use, useMemo, useState } from "react";
 import Link from "next/link";
 import { api, ApiError, errorText, RunResult } from "@/lib/api";
-import { fmt, formatDateTime } from "@/lib/format";
+import { fmt, fmtUsd, formatDateTime } from "@/lib/format";
 import { useFetch } from "@/lib/useFetch";
 import { useToggleSet } from "@/lib/useToggleSet";
 import { LoadError, SELECT } from "@/components/ui";
@@ -68,6 +68,11 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
 
   const { run } = detail;
   const count = (s: string) => results.filter((r) => r.status === s).length;
+  /** Sum of a cost field; null if no result reports it. */
+  const total = (pick: (r: RunResult) => number | null) => {
+    const known = results.map(pick).filter((v): v is number => v !== null);
+    return known.length === 0 ? null : known.reduce((a, b) => a + b, 0);
+  };
   const unique = (pick: (r: RunResult) => string) => Array.from(new Set(results.map(pick))).sort();
 
   return (
@@ -106,6 +111,12 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
         </span>
         <span className="text-gray-400" title="Version of the scoring formulas. Scores of different versions are not comparable.">
           Scoring: <span className="text-gray-200">v{run.scoring_version ?? 1}</span>
+        </span>
+        <span className="text-gray-400" title="What the tested cloud models were charged. Local models report no cost.">
+          Model cost: <span className="text-gray-200">{fmtUsd(total((r) => r.cost_usd))}</span>
+        </span>
+        <span className="text-gray-400" title="What the cloud judge was charged. Not part of any model's cost.">
+          Judge cost: <span className="text-gray-200">{fmtUsd(total((r) => r.judge_cost_usd))}</span>
         </span>
         <span className="text-gray-400">
           Results: <span className="text-gray-200">{results.length}</span>
@@ -175,7 +186,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
                     </td>
                     <td className="px-4 py-2 text-right text-gray-400">{r.run_index + 1}</td>
                     <td className="px-4 py-2 text-right text-indigo-300">
-                      {fmt(r.correctness_score)}
+                      {fmt(r.quality_score)}
                       <TestCount results={[r]} />
                     </td>
                     <td className="px-4 py-2 text-right text-gray-400">{fmt(r.latency_ms, 0)}</td>

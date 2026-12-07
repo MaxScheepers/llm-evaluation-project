@@ -44,11 +44,14 @@ from models import BaseModel, build_default_models
 from openrouter_client import api_key
 from retry import attempts_for, with_retry
 from scoring import (
+    JUDGE_METHODS,
     JUDGE_PROMPT_HASH,
+    RULE_METHODS,
     SCORING_METHODS,
     SCORING_VERSION,
     JudgeError,
     ScoredAnswer,
+    may_call_judge,
     score_detailed,
     warm_up_judge,
 )
@@ -179,7 +182,6 @@ async def _evaluate_single(
         run_id=run_id, model_id=model.model_id, task_id=task["id"], run_index=run_index,
         task_hash=task_hash(task),
     )
-    judged = task["scoring_method"] == "llm_judge"
 
     # 1. Model call, under its provider's limit. A failure (after retries) is an
     #    'error' row: no answer, nothing measured.
@@ -197,17 +199,23 @@ async def _evaluate_single(
         insert_result(
             **base, model_answer=None, correctness_score=None, latency_ms=None,
             status="error", error_message=f"{type(exc).__name__}: {exc}",
+            **getattr(exc, "usage", {}),  # an empty answer may have been billed
         )
         return
 
-    base["finish_reason"] = response.finish_reason
+    base.update(
+        finish_reason=response.finish_reason, prompt_tokens=response.prompt_tokens,
+        completion_tokens=response.completion_tokens, cost_usd=response.cost_usd,
+    )
     if response.finish_reason == "length":
         log.warning("answer cut off at the output limit: model=%s  task=%s", model.model_id, task["id"])
 
     # 2. Scoring. The answer is valid even if scoring fails, so keep it.
     #    The judge takes a slot of its own provider. The model slot above is
     #    already released, so slots are never held while waiting for another one.
+    judged = False
     try:
+        judged = may_call_judge(task["scoring_method"], task["reference_answer"], response.text)
         if judged:
             async with sems[JUDGE_PROVIDER]:
                 scored = await _score(task, response.text)
@@ -222,19 +230,21 @@ async def _evaluate_single(
             status=status, error_message=f"{type(exc).__name__}: {exc}",
             judge_model=JUDGE_MODEL if judged else None,
             judge_raw=exc.raw if isinstance(exc, JudgeError) else None,
+            judge_cost_usd=exc.cost_usd if isinstance(exc, JudgeError) else None,
         )
         return
 
     detail = scored.judge
+    read = detail or scored.extraction  # whichever the judge produced
     insert_result(
         **base, model_answer=response.text, correctness_score=scored.score,
         latency_ms=response.latency_ms,
         # Why points are missing. The status stays 'ok': a low score is not an error.
         score_details=scored.details(),
-        judge_clarity=detail.clarity if detail else None,
         judge_reasoning=detail.reasoning if detail else None,
-        judge_model=detail.model if detail else None,
-        judge_raw=detail.raw if detail else None,
+        judge_model=read.model if read else None,
+        judge_raw=read.raw if read else None,
+        judge_cost_usd=read.cost_usd if read else None,
     )
     log.info(
         "%-30s  task=%-15s  rep=%d  score=%.2f  latency=%dms",
@@ -333,6 +343,7 @@ def plan_run(
     file_tasks = load_tasks(dataset)
     selected = _select_run_tasks(file_tasks, file_tasks, tasks_per_category, dataset)
     judge_tasks = sum(1 for t in selected if t["scoring_method"] == "llm_judge")
+    rule_tasks = sum(1 for t in selected if t["scoring_method"] in RULE_METHODS)
     return {
         "dataset": dataset,
         "models": [{"model_id": m.model_id, "provider": m.provider, "type": m.model_type} for m in models],
@@ -342,6 +353,8 @@ def plan_run(
         "repetitions": repetitions,
         "evaluations": len(models) * len(selected) * repetitions,
         "judge_calls": len(models) * judge_tasks * repetitions,
+        # Upper limit: the judge is only asked about badly formatted answers.
+        "max_extraction_calls": len(models) * rule_tasks * repetitions,
     }
 
 
@@ -378,7 +391,8 @@ async def run_evaluation(
     sync_tasks()
     tasks = _select_run_tasks(raw_tasks, get_all_tasks(), tasks_per_category, dataset)
 
-    uses_judge = any(t["scoring_method"] == "llm_judge" for t in tasks)
+    # Rule tasks count too: a badly formatted answer is read by the judge.
+    uses_judge = any(t["scoring_method"] in JUDGE_METHODS for t in tasks)
     if uses_judge and JUDGE_PROVIDER == "openrouter" and not api_key():
         # Fail before any model call: without a key every judged result would end as an error.
         raise EnvironmentError("JUDGE_PROVIDER=openrouter needs OPENROUTER_API_KEY")

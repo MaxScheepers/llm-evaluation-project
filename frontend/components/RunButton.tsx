@@ -249,7 +249,8 @@ export default function RunButton({ onRunStart, onRunEnd }: Props) {
                     {plan.models.length} models × {plan.tasks} tasks × {plan.repetitions} reps
                   </span>
                   <p className="text-xs text-gray-500 mt-1">
-                    {plan.judge_calls} of them are graded by the local judge model.
+                    {plan.judge_calls} of them are graded by the judge model. It reads up to{" "}
+                    {plan.max_extraction_calls} more if their format is wrong.
                   </p>
                   {plan.tasks < MIN_TASKS_FOR_RANGE && (
                     <p className="text-xs text-amber-500/80 mt-1">

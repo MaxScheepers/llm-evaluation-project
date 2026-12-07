@@ -5,6 +5,7 @@ import { api, errorText, ExcludedResults, ModelRow, Run } from "@/lib/api";
 import { useView } from "@/lib/useView";
 import ViewControls from "@/components/ViewControls";
 import LeaderboardChart from "@/components/LeaderboardChart";
+import CostChart from "@/components/CostChart";
 import LeaderboardTable from "@/components/LeaderboardTable";
 import RunButton from "@/components/RunButton";
 import { LoadError } from "@/components/ui";
@@ -135,9 +136,9 @@ function Leaderboard() {
       <div>
         <h2 className="text-2xl font-bold">Leaderboard</h2>
         <p className="text-sm text-gray-400 mt-1">
-          Models ranked by overall score, the average task score (0–5). Models that cannot
-          be told apart share a rank (e.g. 2=). Consistency and latency are shown for
-          reference only.
+          Models ranked by quality score (0–5), the average of the category scores on the tasks
+          all ranked models have. Models that cannot be told apart share a rank (e.g. 2=).
+          Cost, latency and consistency are shown for reference only.
         </p>
         <div className="mt-3 space-y-2">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -172,6 +173,7 @@ function Leaderboard() {
       ) : (
         <>
           {data.length > 0 && <LeaderboardChart data={data} />}
+          <CostChart data={data} />
           <LeaderboardTable
             data={data}
             view={view}

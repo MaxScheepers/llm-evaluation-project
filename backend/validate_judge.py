@@ -54,7 +54,7 @@ async def predict(items: list[dict]) -> dict:
             predictions[item["id"]] = {"error": str(exc)}
         else:
             predictions[item["id"]] = {
-                "score": result.score, "clarity": result.clarity, "checks": judge_checks(result.raw),
+                "score": result.score, "checks": judge_checks(result.raw),
             }
         print(f"{number}/{len(items)}  {time.perf_counter() - started:.0f}s", flush=True)
     return {

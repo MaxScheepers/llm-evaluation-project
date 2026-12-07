@@ -55,7 +55,7 @@ def test_leaderboard_ignores_non_ok_rows(tmp_db):
     _add(tmp_db, 2, None, None, status="error")
     _add(tmp_db, 3, None, 900.0, status="judge_error")
     row = leaderboard.get_leaderboard()[0]
-    assert row["correctness"] == 4.0
+    assert row["quality_score"] == 4.0
     assert row["latency_ms"] == 1000.0
     assert row["n_valid"] == 2
     assert row["n_total"] == 4
@@ -64,7 +64,7 @@ def test_leaderboard_ignores_non_ok_rows(tmp_db):
 def test_leaderboard_lists_model_without_ok_rows_without_scores(tmp_db):
     _add(tmp_db, 0, None, None, status="error")
     [row] = leaderboard.get_leaderboard()
-    assert row["correctness"] is None and row["ranked"] is False
+    assert row["quality_score"] is None and row["ranked"] is False
 
 
 def test_model_detail_scores_only_ok_but_lists_all(tmp_db):
@@ -91,8 +91,8 @@ def test_scope_last_uses_only_latest_completed_run(tmp_db):
     new = _run(1)
     _add_scores(new, [5.0])
     _run(1, status="failed")  # newer but not completed: must be ignored
-    assert leaderboard.get_leaderboard("last")[0]["correctness"] == 5.0
-    assert leaderboard.get_leaderboard("all")[0]["correctness"] == 3.0
+    assert leaderboard.get_leaderboard("last")[0]["quality_score"] == 5.0
+    assert leaderboard.get_leaderboard("all")[0]["quality_score"] == 3.0
 
 
 def test_scope_last_without_completed_run_is_empty(tmp_db):
@@ -123,20 +123,20 @@ def test_consistency_is_none_below_three_reps(tmp_db):
     assert row["n_consistency_tasks"] == 0
 
 
-def test_overall_equals_correctness_without_consistency(tmp_db):
+def test_quality_score_is_the_mean_task_score(tmp_db):
     run = _run(1)
     _add_scores(run, [4.0], latency=1000.0)
     row = leaderboard.get_leaderboard("last")[0]
-    assert row["overall_score"] == pytest.approx(4.0, abs=1e-3)
+    assert row["quality_score"] == pytest.approx(4.0, abs=1e-3)
 
 
-def test_latency_does_not_affect_overall_score(tmp_db):
+def test_latency_does_not_affect_the_quality_score(tmp_db):
     db.upsert_model("m2", "m2", "ollama", "local")
     run = _run(1)
     _add_scores(run, [4.0], model_id="m1", latency=100.0)
     _add_scores(run, [4.0], model_id="m2", latency=90000.0)
     rows = {r["model_id"]: r for r in leaderboard.get_leaderboard("last")}
-    assert rows["m1"]["overall_score"] == rows["m2"]["overall_score"]
+    assert rows["m1"]["quality_score"] == rows["m2"]["quality_score"]
     assert rows["m1"]["latency_ms"] == 100.0 and rows["m2"]["latency_ms"] == 90000.0
 
 
@@ -146,8 +146,8 @@ def test_consistency_computed_with_three_reps(tmp_db):
     row = leaderboard.get_leaderboard("last")[0]
     assert row["consistency_std"] == pytest.approx(0.8165, abs=1e-3)
     assert row["n_consistency_tasks"] == 1
-    # Consistency is reported, not scored: overall = correctness
-    assert row["overall_score"] == pytest.approx(4.0, abs=1e-3)
+    # Consistency is reported, not scored: it does not change the score
+    assert row["quality_score"] == pytest.approx(4.0, abs=1e-3)
 
 
 def test_task_with_single_valid_rep_is_skipped_for_consistency(tmp_db):
@@ -181,7 +181,7 @@ def test_consistency_is_reported_per_model_and_never_scored(tmp_db):
     assert by_id["m1"]["consistency_std"] is not None
     assert by_id["m2"]["consistency_std"] is None
     assert all("consistency_in_score" not in r for r in rows)
-    assert by_id["m1"]["overall_score"] == pytest.approx(4.0, abs=1e-3)
+    assert by_id["m1"]["quality_score"] == pytest.approx(4.0, abs=1e-3)
 
 
 # ---------------------------------------------------------------------------
@@ -208,11 +208,9 @@ def test_run_without_limit_or_judge_stores_null(tmp_db):
 
 def test_judge_details_round_trip_into_model_detail(tmp_db):
     db.insert_result(tmp_db, "m1", "t1", 0, "ans", 4.0, 10.0,
-                     judge_clarity=3.0,
                      judge_reasoning="why", judge_model="jm", judge_raw="{}",
                      task_hash=db.task_hash(TASK_ROW))
     row = leaderboard.get_model_detail("m1")["task_results"][0]
-    assert row["judge_clarity"] == 3.0
     assert row["judge_reasoning"] == "why" and row["judge_model"] == "jm" and row["judge_raw"] == "{}"
 
 
@@ -273,8 +271,8 @@ def test_leaderboard_is_limited_to_one_dataset(tmp_db):
     db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
     _dataset_run("basic", [4.0])
     _dataset_run("hard", [2.0], task_id="h1")
-    assert leaderboard.get_leaderboard("all", "basic")[0]["correctness"] == 4.0
-    assert leaderboard.get_leaderboard("all", "hard")[0]["correctness"] == 2.0
+    assert leaderboard.get_leaderboard("all", "basic")[0]["quality_score"] == 4.0
+    assert leaderboard.get_leaderboard("all", "hard")[0]["quality_score"] == 2.0
     assert leaderboard.get_leaderboard("all", "nope") == []
 
 
@@ -282,19 +280,19 @@ def test_scope_last_is_the_latest_run_of_that_dataset(tmp_db):
     db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
     _dataset_run("basic", [4.0])
     _dataset_run("hard", [2.0], task_id="h1")  # newer overall, but another dataset
-    assert leaderboard.get_leaderboard("last", "basic")[0]["correctness"] == 4.0
+    assert leaderboard.get_leaderboard("last", "basic")[0]["quality_score"] == 4.0
 
 
 def test_scope_run_id_selects_exactly_that_run(tmp_db):
     first = _dataset_run("basic", [2.0])
     _dataset_run("basic", [4.0])
-    assert leaderboard.get_leaderboard(first, "basic")[0]["correctness"] == 2.0
+    assert leaderboard.get_leaderboard(first, "basic")[0]["quality_score"] == 2.0
     assert leaderboard.get_model_detail("m1", first)["category_scores"][0]["avg_score"] == 2.0
 
 
 def test_scope_run_id_works_for_a_failed_run(tmp_db):
     run_id = _dataset_run("basic", [3.0], status="failed")
-    assert leaderboard.get_leaderboard(run_id, "basic")[0]["correctness"] == 3.0
+    assert leaderboard.get_leaderboard(run_id, "basic")[0]["quality_score"] == 3.0
 
 
 def test_bool_is_not_a_run_id(tmp_db):
@@ -308,8 +306,8 @@ def test_allrounder_weights_datasets_equally(tmp_db):
     _dataset_run("basic", [5.0, 5.0, 5.0])
     _dataset_run("hard", [2.0], task_id="h1")
     row = leaderboard.get_allrounder()[0]
-    assert row["correctness"] == pytest.approx(3.5)  # (5.0 + 2.0) / 2
-    assert row["overall_score"] == pytest.approx(3.5)
+    assert row["quality_score"] == pytest.approx(3.5)  # (5.0 + 2.0) / 2
+    assert row["quality_score"] == pytest.approx(3.5)
     assert (row["n_datasets"], row["n_datasets_total"]) == (2, 2)
 
 
@@ -319,7 +317,7 @@ def test_last_run_leaderboard_is_only_the_newest_run_of_any_dataset(tmp_db):
     _dataset_run("hard", [3.0], task_id="h1")
     newest = _dataset_run("basic", [5.0])
     row = leaderboard.get_last_run_leaderboard()[0]
-    assert (row["correctness"], row["n_total"]) == (5.0, 1)
+    assert (row["quality_score"], row["n_total"]) == (5.0, 1)
     assert leaderboard.get_last_run_leaderboard() == leaderboard.get_leaderboard(newest, "basic")
     detail = leaderboard.get_model_detail("m1", "last")
     assert [r["run_id"] for r in detail["task_results"]] == [newest]
@@ -330,7 +328,7 @@ def test_last_run_leaderboard_skips_unfinished_runs(tmp_db):
     _dataset_run("hard", [3.0], task_id="h1")
     _dataset_run("basic", [5.0], status="failed")
     _dataset_run("basic", [1.0], status="running")
-    assert leaderboard.get_last_run_leaderboard()[0]["correctness"] == 3.0
+    assert leaderboard.get_last_run_leaderboard()[0]["quality_score"] == 3.0
 
 
 def test_last_run_leaderboard_is_empty_without_a_comparable_run(tmp_db):
@@ -359,7 +357,6 @@ def test_model_detail_can_be_limited_to_a_dataset(tmp_db):
 
 def test_run_results_list_every_result_with_model_task_and_judge_data(tmp_db):
     db.insert_result(tmp_db, "m1", "t1", 0, "the answer", 4.0, 10.0,
-                     judge_clarity=4.0,
                      judge_reasoning="because", judge_model="jm", judge_raw="{}")
     db.insert_result(tmp_db, "m1", "t1", 1, None, None, None, status="error", error_message="boom")
     results = db.get_run_results(tmp_db)
@@ -375,7 +372,7 @@ def test_run_results_list_every_result_with_model_task_and_judge_data(tmp_db):
 def test_run_results_of_another_run_are_not_included(tmp_db):
     other = _dataset_run("basic", [3.0])
     db.insert_result(tmp_db, "m1", "t1", 0, "a", 4.0, 1.0)
-    assert [r["correctness_score"] for r in db.get_run_results(other)] == [3.0]
+    assert [r["quality_score"] for r in db.get_run_results(other)] == [3.0]
 
 
 def test_get_run_unknown_is_none(tmp_db):
@@ -407,14 +404,14 @@ def test_scope_all_ignores_unfinished_runs(tmp_db, status):
     if status != "running":
         db.finish_run(half, status)
     _add(half, 0, 0.0, 100.0)
-    assert leaderboard.get_leaderboard("all")[0]["correctness"] == 4.0
+    assert leaderboard.get_leaderboard("all")[0]["quality_score"] == 4.0
 
 
 def test_a_failed_run_can_still_be_inspected_by_id(tmp_db):
     failed = db.create_run()
     db.finish_run(failed, "failed")
     _add(failed, 0, 2.0, 100.0)
-    assert leaderboard.get_leaderboard(failed)[0]["correctness"] == 2.0
+    assert leaderboard.get_leaderboard(failed)[0]["quality_score"] == 2.0
 
 
 # ---------------------------------------------------------------------------
@@ -436,7 +433,7 @@ def test_model_without_any_valid_result_is_listed_unranked(tmp_db):
     assert [r["model_id"] for r in rows] == ["m1", "m2"]
     broken = rows[1]
     assert broken["ranked"] is False
-    assert broken["correctness"] is None and broken["overall_score"] is None
+    assert broken["quality_score"] is None and broken["quality_score"] is None
     assert (broken["n_valid"], broken["n_total"]) == (0, 1)
 
 
@@ -469,16 +466,16 @@ def test_allrounder_consistency_needs_every_dataset_and_is_not_scored(tmp_db):
     _dataset_run("hard", [2.0], task_id="h1")
     row = leaderboard.get_allrounder()[0]
     assert row["consistency_std"] is None  # hard has none
-    assert row["overall_score"] == pytest.approx(3.0)
+    assert row["quality_score"] == pytest.approx(3.0)
 
 
-def test_allrounder_overall_is_the_correctness_even_with_consistency(tmp_db):
+def test_allrounder_quality_score_ignores_consistency(tmp_db):
     db.upsert_tasks([{**TASK_ROW, "id": "h1", "dataset": "hard"}])
     _dataset_run("basic", [4.0, 4.0, 4.0], reps=3)          # std 0
     _dataset_run("hard", [2.0, 2.0, 2.0], reps=3, task_id="h1")  # std 0
     row = leaderboard.get_allrounder()[0]
     assert row["consistency_std"] == pytest.approx(0.0)
-    assert row["overall_score"] == pytest.approx(3.0)
+    assert row["quality_score"] == pytest.approx(3.0)
 
 
 def test_allrounder_model_missing_a_dataset_is_not_ranked(tmp_db):
@@ -532,18 +529,18 @@ def _old_version_run(score):
 def test_scope_all_ignores_runs_of_an_older_scoring_version(tmp_db):
     _add(tmp_db, 0, 4.0, 100.0)
     _old_version_run(1.0)
-    assert leaderboard.get_leaderboard("all")[0]["correctness"] == 4.0
+    assert leaderboard.get_leaderboard("all")[0]["quality_score"] == 4.0
 
 
 def test_scope_last_skips_a_newer_run_of_an_older_scoring_version(tmp_db):
     _add(tmp_db, 0, 4.0, 100.0)
     _old_version_run(1.0)  # newer id, but old formulas
-    assert leaderboard.get_leaderboard("last", db.DEFAULT_DATASET)[0]["correctness"] == 4.0
+    assert leaderboard.get_leaderboard("last", db.DEFAULT_DATASET)[0]["quality_score"] == 4.0
 
 
 def test_an_old_version_run_can_still_be_inspected_by_id(tmp_db):
     old = _old_version_run(1.0)
-    assert leaderboard.get_leaderboard(old)[0]["correctness"] == 1.0
+    assert leaderboard.get_leaderboard(old)[0]["quality_score"] == 1.0
 
 
 def test_task_stats_count_only_comparable_runs(tmp_db):
@@ -588,7 +585,7 @@ def test_leaderboard_rows_carry_the_uncertainty_fields(tmp_db):
     _scored_run("basic", {"m1": _varied(12)}, ids)
     [row] = leaderboard.get_leaderboard("all", "basic")
     assert row["n_tasks"] == 12
-    assert row["ci_low"] <= row["overall_score"] <= row["ci_high"]
+    assert row["ci_low"] <= row["quality_score"] <= row["ci_high"]
     assert row["rank"] == 1
     assert "_samples" not in row
 
@@ -623,7 +620,7 @@ def test_allrounder_has_interval_and_rank_with_enough_tasks_everywhere(tmp_db):
     rows = {r["model_id"]: r for r in leaderboard.get_allrounder()}
     assert rows["m2"]["rank"] == 1 and rows["m1"]["rank"] == 2
     for r in rows.values():
-        assert r["ci_low"] <= r["overall_score"] <= r["ci_high"]
+        assert r["ci_low"] <= r["quality_score"] <= r["ci_high"]
         assert r["n_tasks"] == 20
         assert "_samples" not in r
 
@@ -730,7 +727,7 @@ def test_results_of_an_edited_task_count_only_in_the_single_run(tmp_db):
     db.upsert_tasks([{**TASK_ROW, "prompt": "edited"}])
     assert leaderboard.get_leaderboard("all") == []
     assert leaderboard.get_leaderboard("last") == []
-    assert leaderboard.get_leaderboard(tmp_db)[0]["correctness"] == 4.0
+    assert leaderboard.get_leaderboard(tmp_db)[0]["quality_score"] == 4.0
     assert db.get_task_stats() == {}
     assert db.get_task_coverage("basic") == {}  # the edited task is untested again
     assert leaderboard.get_excluded_results("all") == {"task_changed": 1, "judge_changed": 0}
@@ -745,7 +742,7 @@ def test_results_of_a_removed_task_are_not_counted(tmp_db):
     assert leaderboard.get_excluded_results("all") == {"task_changed": 1, "judge_changed": 0}
     # A task that comes back unchanged counts again.
     db.upsert_tasks([TASK_ROW, JUDGED], retire_others=True)
-    assert leaderboard.get_leaderboard("all")[0]["correctness"] == 4.0
+    assert leaderboard.get_leaderboard("all")[0]["quality_score"] == 4.0
 
 
 @pytest.mark.parametrize("model, prompt_hash", [("other-judge", None), (None, "other-prompt")])
@@ -754,12 +751,15 @@ def test_judged_results_need_the_current_judge(tmp_db, model, prompt_hash):
     current, other = _judged_run(), _judged_run(model, prompt_hash)
     _result(current, JUDGED, 5.0)
     _result(other, JUDGED, 1.0)
-    _result(other, TASK_ROW, 3.0)  # no judge involved: the judge does not matter
+    unit = {**TASK_ROW, "id": "u1", "scoring_method": "unit_tests", "tests": ["assert True"]}
+    db.upsert_tasks([unit])
+    _result(other, unit, 3.0)  # no judge involved: the judge does not matter
+    _result(other, TASK_ROW, 1.0)  # a rule task: the other judge read its badly formatted answers
     [row] = leaderboard.get_leaderboard("all")
-    assert (row["n_total"], row["correctness"]) == (2, 4.0)
+    assert (row["n_total"], row["quality_score"]) == (2, 4.0)
     assert db.get_task_stats()["j1"] == {"n_valid": 1, "avg_score": 5.0}
-    assert db.get_task_coverage("basic") == {"j1": 1, "t1": 1}
-    assert leaderboard.get_excluded_results("all") == {"task_changed": 0, "judge_changed": 1}
+    assert db.get_task_coverage("basic") == {"j1": 1, "u1": 1}
+    assert leaderboard.get_excluded_results("all") == {"task_changed": 0, "judge_changed": 2}
 
 
 def test_latency_is_the_median_over_tasks_of_the_mean_per_task(tmp_db):
@@ -771,3 +771,99 @@ def test_latency_is_the_median_over_tasks_of_the_mean_per_task(tmp_db):
             db.insert_result(run_id, "m1", task_id, repetition, "a", 5.0, latency)
     assert leaderboard.get_leaderboard("all", "basic")[0]["latency_ms"] == 400.0
 
+
+# ---------------------------------------------------------------------------
+# Category balance, shared basis, format rate, cost
+# ---------------------------------------------------------------------------
+
+def _insert(model_id, task_id, score, run_id, **kw):
+    db.upsert_model(model_id, model_id, kw.pop("provider", "openrouter"), kw.pop("type", "cloud"))
+    db.insert_result(run_id, model_id, task_id, 0, "ans", score, 100.0, **kw)
+
+
+def _categorised(**categories):
+    """Tasks {id: category}."""
+    db.upsert_tasks([{**TASK_ROW, "id": t, "category": c} for t, c in categories.items()])
+
+
+def test_every_category_counts_the_same(tmp_db):
+    _categorised(a1="a", a2="a", a3="a", b1="b")
+    run = _run(1)
+    for task_id, score in [("a1", 5.0), ("a2", 5.0), ("a3", 5.0), ("b1", 1.0)]:
+        _insert("m1", task_id, score, run)
+    assert leaderboard.get_leaderboard("all")[0]["quality_score"] == 3.0  # not 4.0
+
+
+def test_model_detail_averages_each_task_first(tmp_db):
+    _categorised(a1="a", a2="a")
+    first, second = _run(1), _run(1)
+    _insert("m1", "a1", 5.0, first)
+    _insert("m1", "a1", 5.0, second)
+    _insert("m1", "a2", 2.0, first)
+    assert leaderboard.get_model_detail("m1")["category_scores"] == [{"category": "a", "avg_score": 3.5}]
+
+
+def test_ranked_models_are_scored_on_the_tasks_they_all_have(tmp_db):
+    ids = _tasks("basic", 20)
+    run = _scored_run("basic", {"m1": [4.0] * 18 + [1.0, 1.0]}, ids)
+    for task_id in ids[:18]:
+        _insert("m2", task_id, 4.0, run)
+    for task_id in ids[18:]:
+        _insert("m2", task_id, None, run, status="error")
+    rows = {r["model_id"]: r for r in leaderboard.get_leaderboard("all", "basic")}
+    assert rows["m1"]["quality_score"] == rows["m2"]["quality_score"] == 4.0
+    assert (rows["m1"]["n_tasks"], rows["m2"]["n_tasks"]) == (20, 18)
+    assert all(r["n_tasks_scored"] == 18 and r["n_tasks_board"] == 20 and r["shared_basis"] for r in rows.values())
+    assert rows["m1"]["rank"] == rows["m2"]["rank"] == 1
+
+
+def test_models_without_a_common_task_are_marked_and_not_ranked(tmp_db):
+    _categorised(a1="a", a2="a")
+    run = _run(1)
+    _insert("m1", "a1", 5.0, run)
+    _insert("m2", "a2", 1.0, run)
+    rows = leaderboard.get_leaderboard("all")
+    assert [(r["quality_score"], r["shared_basis"], r["rank"]) for r in rows] == [(5.0, False, None), (1.0, False, None)]
+
+
+def test_format_rate_counts_rule_scored_answers_in_the_right_format(tmp_db):
+    _categorised(a1="a", a2="a", a3="a", a4="a")
+    run = _run(1)
+    for task_id, score, failure in [("a1", 5.0, None), ("a2", 0.0, "wrong_value"),
+                                    ("a3", 3.0, "extra_text"), ("a4", 0.0, "missing_line")]:
+        _insert("m1", task_id, score, run, score_details={"failure_type": failure} if failure else None)
+    assert leaderboard.get_leaderboard("all")[0]["format_rate"] == 0.5
+
+
+def test_unit_test_tasks_have_no_format_rate(tmp_db):
+    db.upsert_tasks([{**TASK_ROW, "id": "u1", "scoring_method": "unit_tests", "tests": ["assert True"]}])
+    run = _run(1)
+    _insert("m1", "u1", 5.0, run)
+    assert leaderboard.get_leaderboard("all")[0]["format_rate"] is None
+
+
+def test_cost_per_1000_tasks_for_cloud_models_only(tmp_db):
+    _categorised(a1="a", a2="a")
+    run = _run(1)
+    for task_id, cost in [("a1", 0.001), ("a2", 0.003)]:
+        _insert("m1", task_id, 5.0, run, cost_usd=cost, judge_cost_usd=9.0)  # judge cost is not the model's
+        _insert("local", task_id, 5.0, run, provider="ollama", type="local", prompt_tokens=5)
+    rows = {r["model_id"]: r for r in leaderboard.get_leaderboard("all")}
+    assert rows["m1"]["cost_per_1000_usd"] == pytest.approx(2.0)
+    assert rows["local"]["cost_per_1000_usd"] is None
+
+
+def test_cost_is_unknown_if_a_scored_task_has_none(tmp_db):
+    _categorised(a1="a", a2="a")
+    run = _run(1)
+    _insert("m1", "a1", 5.0, run, cost_usd=0.001)
+    _insert("m1", "a2", 5.0, run)
+    assert leaderboard.get_leaderboard("all")[0]["cost_per_1000_usd"] is None
+
+
+def test_tokens_and_costs_come_back_with_the_result(tmp_db):
+    db.insert_result(tmp_db, "m1", "t1", 0, "ans", 4.0, 10.0, prompt_tokens=11, completion_tokens=7,
+                     cost_usd=0.5, judge_cost_usd=0.25)
+    [row] = db.get_run_results(tmp_db)
+    assert (row["prompt_tokens"], row["completion_tokens"], row["cost_usd"], row["judge_cost_usd"]) == (11, 7, 0.5, 0.25)
+    assert row["quality_score"] == 4.0

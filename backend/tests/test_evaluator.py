@@ -9,8 +9,8 @@ import httpx
 import pytest
 
 import evaluator
-from models import ModelResponse
-from scoring import JudgeError, JudgeResult, ScoredAnswer
+from models import EmptyAnswerError, ModelResponse
+from scoring import Extraction, JudgeError, JudgeResult, ScoredAnswer
 
 
 class FakeModel:
@@ -315,7 +315,7 @@ def _run_one(tracker, task):
 
 
 def test_judge_details_are_stored_with_the_result(monkeypatch, tracker, rows):
-    detail = JudgeResult(4.0, [], 3.0, "Mostly right.", "judge-m", '{"raw": 1}')
+    detail = JudgeResult(4.0, [], "Mostly right.", "judge-m", '{"raw": 1}', cost_usd=0.2)
 
     async def fake_score(**kw):
         return ScoredAnswer(4.0, detail)
@@ -324,7 +324,7 @@ def test_judge_details_are_stored_with_the_result(monkeypatch, tracker, rows):
     _run_one(tracker, {**TASK, "scoring_method": "llm_judge"})
     row = rows[0]
     assert row["correctness_score"] == 4.0
-    assert row["judge_clarity"] == 3.0
+    assert row["judge_cost_usd"] == 0.2
     assert row["judge_reasoning"] == "Mostly right."
     assert row["judge_model"] == "judge-m"
     assert row["judge_raw"] == '{"raw": 1}'
@@ -337,7 +337,7 @@ def test_non_judge_result_has_no_judge_details(monkeypatch, tracker, rows):
     monkeypatch.setattr(evaluator, "score_detailed", fake_score)
     _run_one(tracker, TASK)
     row = rows[0]
-    assert row["judge_clarity"] is None and row["judge_model"] is None and row["judge_raw"] is None
+    assert row["judge_model"] is None and row["judge_raw"] is None and row["judge_cost_usd"] is None
 
 
 def test_judge_error_stores_raw_output_and_judge_model(monkeypatch, tracker, rows):
@@ -350,6 +350,39 @@ def test_judge_error_stores_raw_output_and_judge_model(monkeypatch, tracker, row
     assert row["status"] == "judge_error"
     assert row["judge_raw"] == "not json at all"
     assert row["judge_model"] == evaluator.JUDGE_MODEL
+
+
+def test_a_format_failure_stores_what_the_judge_read(monkeypatch, tracker, rows):
+    read = Extraction("r", "e", "judge-m", '{"value": "r"}', cost_usd=0.1)
+
+    async def fake_score(**kw):
+        return ScoredAnswer(3.0, failure_type="extra_text", extraction=read)
+
+    monkeypatch.setattr(evaluator, "score_detailed", fake_score)
+    _run_one(tracker, TASK)  # label_match; the fake answer "answer" is a single wrong word
+    row = rows[0]
+    assert (row["judge_model"], row["judge_raw"], row["judge_cost_usd"]) == ("judge-m", '{"value": "r"}', 0.1)
+    assert row["score_details"]["failure_type"] == "extra_text"
+
+
+def test_usage_of_the_model_call_is_stored(monkeypatch, tracker, rows):
+    async def generate(self, prompt):
+        return ModelResponse(text="r", latency_ms=1.0, prompt_tokens=3, completion_tokens=2, cost_usd=0.01)
+
+    monkeypatch.setattr(FakeModel, "generate", generate)
+    _run_one(tracker, TASK)
+    assert (rows[0]["prompt_tokens"], rows[0]["completion_tokens"], rows[0]["cost_usd"]) == (3, 2, 0.01)
+
+
+def test_a_billed_empty_answer_keeps_its_cost(tracker, rows):
+    error = EmptyAnswerError("no text", {"cost_usd": 0.02, "prompt_tokens": 4, "completion_tokens": 0})
+
+    async def go():
+        sems = {"openrouter": asyncio.Semaphore(1)}
+        await evaluator._evaluate_single(FakeModel("g", "openrouter", tracker, fail=error), TASK, 1, 0, sems)
+
+    asyncio.run(go())
+    assert rows[0]["status"] == "error" and rows[0]["cost_usd"] == 0.02
 
 
 def test_every_result_stores_the_task_hash(monkeypatch, tracker, rows):

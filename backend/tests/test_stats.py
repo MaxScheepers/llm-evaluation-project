@@ -35,7 +35,7 @@ def test_wilson_half_known_value():
 
 def test_wilson_used_for_pass_fail_scores_scaled_to_five():
     scores = np.array([5.0] * 12)
-    result = stats.model_interval(scores, _idx(["c"] * 12))
+    result = stats.model_interval(scores, _idx(["c"] * 12), ["c"] * 12)
     low, _ = stats.wilson_interval(12, 12)
     assert result["ci_low"] == pytest.approx(low * 5)
     assert result["ci_high"] == pytest.approx(5.0)
@@ -50,7 +50,7 @@ def test_wilson_used_for_pass_fail_scores_scaled_to_five():
 def test_percentile_ci_contains_the_mean():
     rng = np.random.default_rng(1)
     scores = rng.uniform(0, 5, 20)
-    result = stats.model_interval(scores, _idx(_cats()))
+    result = stats.model_interval(scores, _idx(_cats()), _cats())
     assert result["ci_low"] < scores.mean() < result["ci_high"]
 
 
@@ -59,22 +59,22 @@ def test_percentile_ci_narrows_with_more_tasks():
     widths = []
     for n_per_cat in (3, 12):
         scores = rng.uniform(0, 5, 4 * n_per_cat)
-        r = stats.model_interval(scores, _idx(_cats(n_per_cat)))
+        r = stats.model_interval(scores, _idx(_cats(n_per_cat)), _cats(n_per_cat))
         widths.append(r["ci_high"] - r["ci_low"])
     assert widths[1] < widths[0]
 
 
 def test_no_interval_below_ten_tasks():
     scores = np.linspace(0, 5, 9)
-    assert stats.model_interval(scores, _idx(["c"] * 9))["ci_low"] is None
-    r = stats.model_interval(np.linspace(0, 5, 12), _idx(["c"] * 12))
-    assert r["ci_low"] is not None and r["n_tasks"] == 12
+    assert stats.model_interval(scores, _idx(["c"] * 9), ["c"] * 9)["ci_low"] is None
+    r = stats.model_interval(np.linspace(0, 5, 12), _idx(["c"] * 12), ["c"] * 12)
+    assert r["ci_low"] is not None and r["n_scored"] == 12
 
 
 def test_missing_tasks_are_skipped():
     scores = np.array([np.nan] * 5 + [4.0, 3.0] * 5)
-    r = stats.model_interval(scores, _idx(["c"] * 15))
-    assert r["n_tasks"] == 10
+    r = stats.model_interval(scores, _idx(["c"] * 15), ["c"] * 15)
+    assert r["n_scored"] == 10
     assert 3.0 <= r["ci_low"] <= r["ci_high"] <= 4.0
 
 
@@ -141,10 +141,12 @@ def test_results_are_deterministic_with_the_seed():
         assert (a["ci_low"], a["ci_high"], a["rank"]) == (b["ci_low"], b["ci_high"], b["rank"])
 
 
-def test_allrounder_averages_paired_samples():
+def test_allrounder_ranks_by_paired_tasks_of_all_datasets():
     low = np.full(stats.N_BOOT, 2.0) + np.linspace(-0.1, 0.1, stats.N_BOOT)
-    high = low + 1.0
-    out = stats.analyse_allrounder([low, high, None], [True, True, True])
+    cats = np.array(["c"] * 5)
+    worse = [(np.full(5, 2.0), cats), (np.full(5, 2.0), cats)]
+    better = [(np.full(5, 3.0), cats), (np.full(5, 3.0), cats)]
+    out = stats.analyse_allrounder([low, low + 1.0, None], [True, True, True], [worse, better, None])
     assert [o["rank"] for o in out] == [2, 1, None]
     assert out[0]["ci_low"] < 2.0 < out[0]["ci_high"]
     assert out[2]["ci_low"] is None
@@ -172,14 +174,54 @@ def test_pairing_detects_a_small_constant_lead_despite_overlapping_ranges():
     assert [a["rank"], b["rank"]] == [2, 1]  # ... but the paired difference is clear
 
 
-def test_models_are_compared_only_on_shared_tasks():
+def test_ranked_models_are_scored_and_compared_on_shared_tasks():
     rng = np.random.default_rng(13)
     shared = rng.uniform(0, 5, 20)
     a = np.concatenate([shared, np.full(8, 5.0), np.full(8, np.nan)])
     b = np.concatenate([shared, np.full(8, np.nan), np.full(8, 0.0)])
-    out = _board([a, b])
-    assert out[0]["ci_low"] > out[1]["ci_low"]  # a looks better overall ...
-    assert [o["rank"] for o in out] == [1, 1]  # ... but on shared tasks they are equal
+    out = stats.analyse_board(np.array([a, b]), ["c"] * 36, [True, True])
+    assert out[0]["score"] == out[1]["score"] == pytest.approx(shared.mean())
+    assert (out[0]["n_tasks"], out[0]["n_scored"]) == (28, 20)
+    assert [o["rank"] for o in out] == [1, 1]
+
+
+def test_an_unranked_model_does_not_shrink_the_shared_basis():
+    full = np.arange(20) % 5.0
+    partial = np.concatenate([full[:4], np.full(16, np.nan)])
+    out = stats.analyse_board(np.array([full, partial]), _cats(), [True, False])
+    assert (out[0]["n_scored"], out[1]["n_scored"]) == (20, 4)
+
+
+# ---------------------------------------------------------------------------
+# Category balance and permutation test
+# ---------------------------------------------------------------------------
+
+def test_category_mean_gives_every_category_the_same_weight():
+    values = np.array([5.0, 5.0, 5.0, 1.0])
+    cats = np.array(["a", "a", "a", "b"])
+    assert stats.category_mean(values, cats) == 3.0
+    assert stats.category_weights(cats) @ values == pytest.approx(3.0)
+
+
+@pytest.mark.parametrize("wins, p", [(4, 0.125), (5, 0.0625), (6, 0.03125)])
+def test_permutation_p_value_of_wins_without_a_loss(wins, p):
+    assert stats.permutation_p_value(np.array([1.0] * wins + [0.0] * 4)) == pytest.approx(p)
+
+
+@pytest.mark.parametrize("wins, rank", [(5, 1), (6, 2)])
+def test_a_rank_gap_needs_six_wins_without_a_loss(wins, rank):
+    base = np.full(20, 2.0)
+    other = base.copy()
+    other[:wins] = 5.0
+    out = stats.analyse_board(np.array([base, other]), ["c"] * 20, [True, True])
+    assert out[0]["rank"] == rank
+
+
+def test_sampled_permutation_test_is_deterministic_and_clear():
+    diffs = np.full(40, 0.1)
+    assert stats.permutation_p_value(diffs) == stats.permutation_p_value(diffs) < 0.001
+    mixed = np.array([1.0, -1.0] * 20)
+    assert stats.permutation_p_value(mixed) == 1.0
 
 
 # ---------------------------------------------------------------------------

@@ -29,6 +29,19 @@ def api_key() -> str | None:
     return os.environ.get("OPENROUTER_API_KEY") or None
 
 
+def usage_of(data: dict[str, Any]) -> dict[str, Any]:
+    """
+    Tokens and cost of a chat completion. OpenRouter reports them with every answer; the
+    cost is what the account was charged, in credits (1 credit = 1 USD).
+    """
+    usage = data.get("usage") or {}
+    return {
+        "prompt_tokens": usage.get("prompt_tokens"),
+        "completion_tokens": usage.get("completion_tokens"),
+        "cost_usd": usage.get("cost"),
+    }
+
+
 async def openrouter_chat(payload: dict[str, Any]) -> dict[str, Any]:
     """
     POST a chat completion request and return the decoded JSON.

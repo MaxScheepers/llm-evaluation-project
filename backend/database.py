@@ -39,6 +39,10 @@ _ADDED_COLUMNS = (
     ("results", "score_details", "TEXT"),
     ("results", "finish_reason", "TEXT"),
     ("tasks", "current_hash", "TEXT"),
+    ("results", "prompt_tokens", "INTEGER"),
+    ("results", "completion_tokens", "INTEGER"),
+    ("results", "cost_usd", "REAL"),
+    ("results", "judge_cost_usd", "REAL"),
 )
 
 
@@ -94,11 +98,14 @@ def init_db() -> None:
                 error_message      TEXT,   -- why the model call or the scoring failed; else NULL
                 finish_reason      TEXT,   -- why the model stopped; "length" = cut off at the output limit
                 score_details      TEXT,   -- JSON {"note", "failure_type", "unit_tests"}, see ScoredAnswer
-                judge_clarity      REAL,   -- llm_judge only: the clarity grade (1-5)
                 judge_reasoning    TEXT,
                 judge_model        TEXT,
                 judge_raw          TEXT,   -- raw judge output, also kept when it was unusable
-                task_hash          TEXT    -- fingerprint of the task when the result was made
+                task_hash          TEXT,   -- fingerprint of the task when the result was made
+                prompt_tokens      INTEGER,
+                completion_tokens  INTEGER,
+                cost_usd           REAL,   -- cost of the tested model's call; NULL = local or unknown
+                judge_cost_usd     REAL    -- cost of the judge call for this result; not the model's
             );
 
             CREATE INDEX IF NOT EXISTS idx_results_model  ON results(model_id);
@@ -275,13 +282,16 @@ def insert_result(
     latency_ms: float | None,
     status: str = "ok",
     error_message: str | None = None,
-    judge_clarity: float | None = None,
     judge_reasoning: str | None = None,
     judge_model: str | None = None,
     judge_raw: str | None = None,
     task_hash: str | None = None,
     score_details: dict[str, Any] | None = None,
     finish_reason: str | None = None,
+    prompt_tokens: int | None = None,
+    completion_tokens: int | None = None,
+    cost_usd: float | None = None,
+    judge_cost_usd: float | None = None,
 ) -> None:
     """
     Persist one result. status is 'ok', 'error' (model call failed) or
@@ -295,14 +305,14 @@ def insert_result(
             """INSERT INTO results
                (run_id, model_id, task_id, run_index, model_answer,
                 correctness_score, latency_ms, status, error_message,
-                judge_clarity, judge_reasoning, judge_model, judge_raw, task_hash, score_details,
-                finish_reason)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                judge_reasoning, judge_model, judge_raw, task_hash, score_details,
+                finish_reason, prompt_tokens, completion_tokens, cost_usd, judge_cost_usd)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (run_id, model_id, task_id, run_index, model_answer,
              correctness_score, latency_ms, status, error_message,
-             judge_clarity, judge_reasoning, judge_model, judge_raw, task_hash,
+             judge_reasoning, judge_model, judge_raw, task_hash,
              json.dumps(score_details, ensure_ascii=False) if score_details else None,
-             finish_reason),
+             finish_reason, prompt_tokens, completion_tokens, cost_usd, judge_cost_usd),
         )
 
 
@@ -317,11 +327,14 @@ COMPARABLE_RUN = "status = 'completed' AND scoring_version = :scoring_version"
 TASK_IS_CURRENT = """EXISTS (
     SELECT 1 FROM tasks task WHERE task.id = r.task_id AND task.current_hash IS NOT NULL
       AND (r.task_hash IS NULL OR r.task_hash = task.current_hash))"""
-# For judged tasks, the run used today's judge model and prompt. Uses the named parameters
-# :judge_model and :judge_prompt_hash.
+# The judge that took part is today's: model and prompts. Needed for llm_judge tasks and for
+# rule tasks of a run that had a judge (it reads badly formatted answers; leaving out only
+# those answers would flatter a model). Unit tests never involve it. Uses the named
+# parameters :judge_model and :judge_prompt_hash.
 JUDGE_IS_CURRENT = """EXISTS (
     SELECT 1 FROM tasks task JOIN runs run ON run.id = r.run_id WHERE task.id = r.task_id
-      AND (task.scoring_method != 'llm_judge'
+      AND (task.scoring_method = 'unit_tests'
+           OR (task.scoring_method != 'llm_judge' AND run.judge_model IS NULL)
            OR (run.judge_model = :judge_model AND run.judge_prompt_hash = :judge_prompt_hash)))"""
 COMPARABLE_RESULT = f"{TASK_IS_CURRENT} AND {JUDGE_IS_CURRENT}"
 
@@ -432,9 +445,9 @@ def get_run_results(run_id: int) -> list[dict[str, Any]]:
         rows = conn.execute(
             """SELECT r.id, r.model_id, m.name AS model_name, m.type AS model_type,
                       r.task_id, t.category, t.prompt, t.reference_answer, t.scoring_method, t.tests, t.rubric,
-                      r.run_index, r.model_answer, r.correctness_score, r.latency_ms,
+                      r.run_index, r.model_answer, r.correctness_score AS quality_score, r.latency_ms,
+                      r.prompt_tokens, r.completion_tokens, r.cost_usd, r.judge_cost_usd,
                       r.status, r.error_message, r.score_details, r.finish_reason,
-                      r.judge_clarity,
                       r.judge_reasoning, r.judge_model, r.judge_raw,
                       r.task_hash
                FROM results r
