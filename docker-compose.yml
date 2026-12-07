@@ -29,6 +29,24 @@ services:
       - llm-eval-net
     restart: unless-stopped
 
+  # ── MCP server ───────────────────────────────────────────────────────────
+  # Lets Claude Code read the data and start runs: http://127.0.0.1:8001/mcp (see .mcp.json).
+  mcp-server:
+    image: llm-eval-mcp-server  # explicit name: Tilt refers to the image by it
+    build:
+      context: ./mcp_server
+    ports:
+      # 127.0.0.1 only, like the backend: the server has no login.
+      - "127.0.0.1:8001:8001"
+    environment:
+      # The backend service in the compose network. Only local hosts are accepted.
+      BACKEND_URL: http://backend:8000
+    networks:
+      - llm-eval-net
+    depends_on:
+      - backend
+    restart: unless-stopped
+
   # ── Frontend (Next.js) ───────────────────────────────────────────────────
   frontend:
     image: llm-eval-frontend  # explicit name: Tilt refers to the image by it

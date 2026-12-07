@@ -1,0 +1,4 @@
+# Runtime dependencies of the MCP server.
+mcp==2.3.0
+httpx==0.29.0
+uvicorn==0.56.0
