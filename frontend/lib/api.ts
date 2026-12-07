@@ -325,8 +325,4 @@ export const api = {
   cancelRun: async (): Promise<void> => {
     await request("/run/cancel", { method: "POST" });
   },
-
-  resetResults: async (): Promise<void> => {
-    await request("/results", { method: "DELETE" });
-  },
 };

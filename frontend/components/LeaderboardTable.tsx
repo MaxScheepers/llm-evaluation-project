@@ -8,7 +8,6 @@ interface Props {
   data: ModelRow[];
   view: View;
   isRunning: boolean;
-  onReset: () => void;
   /** Shown in the empty table; the page knows why it is empty. */
   emptyMessage?: string;
 }
@@ -91,7 +90,6 @@ export default function LeaderboardTable({
   data,
   view,
   isRunning,
-  onReset,
   emptyMessage = "No results yet. Run an evaluation to get started.",
 }: Props) {
   // "Last Run" has no dataset either, but is a single run.
@@ -99,16 +97,8 @@ export default function LeaderboardTable({
   const hasUnranked = data.some((row) => !row.ranked);
   return (
     <div className="rounded-lg border border-gray-800 bg-gray-900 overflow-hidden">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-gray-800">
+      <div className="px-4 py-3 border-b border-gray-800">
         <span className="text-xs uppercase tracking-wider text-gray-400">Results</span>
-        {data.length > 0 && !isRunning && (
-          <button
-            onClick={onReset}
-            className="text-xs text-gray-500 hover:text-red-400 transition-colors"
-          >
-            Reset
-          </button>
-        )}
       </div>
       {isRunning && (
         <div className="bg-indigo-900/40 border-b border-indigo-700 px-4 py-2 text-sm text-indigo-300">

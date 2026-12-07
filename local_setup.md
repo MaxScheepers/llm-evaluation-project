@@ -197,7 +197,9 @@ Notes:
   minute. At the end of a run the judge scores the answers it failed on once more, from the stored
   answers; no model is called again. For an older run use `just rescore <run id>`.
 - Results are stored in `results/eval.db` (SQLite). The folder is mounted into the container, so the
-  data survives rebuilds. The file is not tracked by git. The UI has a button to reset all results.
+  data survives rebuilds. The file is not tracked by git. The UI cannot delete results; to start
+  over, stop the stack (`just stop`) and remove `results/eval.db`. The backend creates a new, empty
+  file on its next start.
 
 ---
 

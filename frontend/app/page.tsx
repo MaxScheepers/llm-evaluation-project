@@ -80,7 +80,6 @@ function Leaderboard() {
   const [loading, setLoading] = useState(true);
   // loadError replaces the table: an empty table would claim there are no results.
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [resetError, setResetError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   // Only the newest request may write the state: a slow answer for an earlier view must not win.
   const latestRequest = useRef(0);
@@ -116,21 +115,6 @@ function Leaderboard() {
     fetchLeaderboard();
   }, [fetchLeaderboard]);
 
-  const handleReset = async () => {
-    if (!window.confirm("Delete all results and runs? This cannot be undone.")) return;
-    setResetError(null);
-    try {
-      await api.resetResults();
-    } catch (e) {
-      setResetError(`Reset failed: ${errorText(e)}`);
-      return;
-    }
-    setData([]);
-    setRuns([]);
-    setExcluded(null);
-    setRefreshKey((k) => k + 1);
-  };
-
   return (
     <div className="space-y-6">
       <div>
@@ -160,12 +144,6 @@ function Leaderboard() {
         </div>
       </div>
 
-      {resetError && (
-        <p role="alert" className="text-sm text-red-400">
-          {resetError}
-        </p>
-      )}
-
       {loading ? (
         <p className="text-gray-500 text-sm">Loading…</p>
       ) : loadError ? (
@@ -176,7 +154,6 @@ function Leaderboard() {
             data={data}
             view={view}
             isRunning={isRunning}
-            onReset={handleReset}
             emptyMessage={emptyMessage(view, runs, excluded ? excluded.task_changed + excluded.judge_changed : 0)}
           />
           {data.length > 0 && <LeaderboardChart data={data} />}
