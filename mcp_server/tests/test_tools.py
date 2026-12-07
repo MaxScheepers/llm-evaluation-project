@@ -72,3 +72,21 @@ async def test_get_run_is_paged(client):
     result = await client.call_tool("get_run", {"run_id": 1, "limit": 3})
     page = result.structured_content
     assert len(page["results"]) == 3 and page["next_offset"] == 3
+
+
+@pytest.mark.parametrize("model_id", ["../runs", "../../run/plan?dataset=x", "a#b"])
+async def test_model_id_cannot_reach_other_endpoints(client, fake, model_id):
+    await client.call_tool("get_model_results", {"model_id": model_id})
+    request = fake.requests[-1]
+    assert request.url.raw_path.startswith(b"/results/") and b"/" not in request.url.raw_path[len(b"/results/"):]
+    assert request.url.params.get("dataset") is None
+
+
+async def test_model_id_with_slash_is_sent_encoded(client, fake):
+    await client.call_tool("get_model_results", {"model_id": "openrouter-deepseek/deepseek-v4-pro"})
+    assert fake.requests[-1].url.raw_path.startswith(b"/results/openrouter-deepseek%2Fdeepseek-v4-pro")
+
+
+async def test_dot_ids_are_refused(client, fake):
+    result = await client.call_tool("get_model_results", {"model_id": ".."})
+    assert result.is_error and fake.requests == []

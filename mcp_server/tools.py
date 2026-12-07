@@ -7,6 +7,7 @@ Reading tools carry read_only_hint, so a client may allow them without asking ea
 
 import asyncio
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -95,7 +96,12 @@ def register(server: MCPServer, backend: Backend) -> None:
         How one model did: average score per category and one line per task (results,
         average score, failures, cost). For the single answers, use get_run with model_id.
         """
-        detail = await backend.get(f"/results/{model_id}", {"dataset": dataset, "scope": scope, "run": run_id})
+        if model_id in (".", ".."):
+            raise ToolError(f"No model with id {model_id!r}. Use list_models to see the ids.")
+        # Encoded as one path segment: an id like "../runs" must not reach another endpoint.
+        # The backend decodes %2F before routing, so ids with a slash still match.
+        path = f"/results/{quote(model_id, safe='')}"
+        detail = await backend.get(path, {"dataset": dataset, "scope": scope, "run": run_id})
         return shaping.model_detail(detail)
 
     @server.tool(annotations=READ_ONLY)
