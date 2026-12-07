@@ -56,6 +56,7 @@ def create_app(settings: Settings, backend: Backend | None = None) -> Starlette:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s — %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per backend call is noise
     try:
         settings = load_settings()
     except ConfigError as exc:
