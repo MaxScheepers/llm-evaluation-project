@@ -5,6 +5,7 @@ reads to decide which tool to call, so they say when to use a tool, not only wha
 Reading tools carry read_only_hint, so a client may allow them without asking each time.
 """
 
+import asyncio
 from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import MCPServer
@@ -12,10 +13,15 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 from pydantic import Field
 
+import costs
 import shaping
 from backend import Backend
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, open_world_hint=False)
+# Starts a run that calls paid cloud models. Not read-only, so a client asks before each call.
+STARTS_RUN = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=True)
+# Stops the running evaluation; its unfinished part is lost and the run is marked failed.
+STOPS_RUN = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=True, open_world_hint=False)
 
 Dataset = Annotated[str, Field(description="Dataset name, as list_datasets returns it, e.g. 'bank_support'.")]
 OptionalDataset = Annotated[
@@ -26,6 +32,9 @@ Scope = Annotated[
     Field(description="'all': every comparable run; 'last': only the most recent run."),
 ]
 RunId = Annotated[int | None, Field(ge=1, description="Restrict to one run (needs its dataset).")]
+# Same limits as the backend (backend/config.py); the backend checks them again.
+Repetitions = Annotated[int, Field(ge=1, le=5, description="How often every task is asked (1-5).")]
+TasksPerCategory = Annotated[int, Field(ge=1, le=10, description="Tasks per category (1-10).")]
 
 
 def register(server: MCPServer, backend: Backend) -> None:
@@ -114,3 +123,33 @@ def register(server: MCPServer, backend: Backend) -> None:
         return shaping.run_page(
             detail, model_id=model_id, task_id=task_id, status=status, limit=limit, offset=offset, details=details
         )
+
+    @server.tool(annotations=READ_ONLY)
+    async def plan_run(dataset: Dataset, repetitions: Repetitions = 1, tasks_per_category: TasksPerCategory = 3) -> dict[str, Any]:
+        """
+        What a run with these settings would do, without starting it: models, tasks,
+        evaluations, judge calls, and the estimated cost in USD from earlier runs.
+        Always call this before start_run and show the result to the user.
+        """
+        params = {"dataset": dataset, "repetitions": repetitions, "tasks_per_category": tasks_per_category}
+        plan = await backend.get("/run/plan", params)
+        earlier = [r["id"] for r in await backend.get("/runs") if r["dataset"] == dataset and r["status"] != "running"]
+        details = await asyncio.gather(*(backend.get(f"/runs/{run_id}") for run_id in earlier))
+        history = [result for detail in details for result in detail["results"]]
+        return {**plan, "cost_estimate": costs.estimate(plan, history)}
+
+    @server.tool(annotations=STARTS_RUN)
+    async def start_run(dataset: Dataset, repetitions: Repetitions = 1, tasks_per_category: TasksPerCategory = 3) -> dict[str, Any]:
+        """
+        Start an evaluation run in the background. It calls paid cloud models: call plan_run
+        with the same settings first, show the plan and cost to the user, and start only
+        after the user agreed. Only one run can be active. Follow the progress with list_runs.
+        """
+        body = {"dataset": dataset, "repetitions": repetitions, "tasks_per_category": tasks_per_category}
+        answer = await backend.post("/run", body)
+        return {**answer, "next_step": "Call list_runs to follow the run; it shows status 'running' until it ends."}
+
+    @server.tool(annotations=STOPS_RUN)
+    async def cancel_run() -> dict[str, Any]:
+        """Cancel the evaluation run in progress. The run is marked failed. Only when the user asks for it."""
+        return await backend.post("/run/cancel")
