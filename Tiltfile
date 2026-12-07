@@ -32,6 +32,19 @@ docker_build(
     ignore=["./frontend/node_modules", "./frontend/.next"],
 )
 
+# ── MCP server ─────────────────────────────────────────────────────────────
+# Like the backend: sync changed files, then restart so the server loads them.
+docker_build(
+    "llm-eval-mcp-server",
+    "./mcp_server",
+    live_update=[
+        fall_back_on(["./mcp_server/requirements.txt"]),
+        sync("./mcp_server", "/app"),
+        restart_container(),
+    ],
+    ignore=["**/__pycache__", "**/*.pyc", ".venv", "tests", ".pytest_cache", ".ruff_cache"],
+)
+
 # ── Services ───────────────────────────────────────────────────────────────
 docker_compose("./docker-compose.yml")
 
@@ -41,6 +54,14 @@ dc_resource(
     links=[
         link("http://localhost:8000/health", "Health Check"),
         link("http://localhost:8000/docs",   "API Docs (Swagger)"),
+    ],
+)
+
+dc_resource(
+    "mcp-server",
+    resource_deps=["backend"],
+    links=[
+        link("http://127.0.0.1:8001/mcp", "MCP endpoint (for Claude Code, not a web page)"),
     ],
 )
 

@@ -52,6 +52,12 @@ frontend:
     docker compose stop frontend
     cd frontend && npm ci && npm run dev -- --hostname localhost
 
+# Run the MCP server tests on this machine (creates mcp_server/.venv on first use)
+mcp-test:
+    cd mcp_server && test -d .venv || python3 -m venv .venv
+    cd mcp_server && .venv/bin/pip install -q -r requirements-dev.txt
+    cd mcp_server && .venv/bin/ruff check . && .venv/bin/python -m pytest -q
+
 # Show running containers
 ps:
     docker compose ps
