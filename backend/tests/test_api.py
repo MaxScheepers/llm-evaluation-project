@@ -134,3 +134,38 @@ def test_a_run_shows_its_generation_config_with_types_kept(client):
     config = client.get(f"/runs/{run_id}").json()["run"]["generation_config"]
     assert config == {"temperature": 0.0, "seed": 42, "reasoning": False}
     assert config["reasoning"] is False and type(config["seed"]) is int
+
+
+def test_run_results_can_be_filtered_and_paged(client):
+    run_id = db.create_run(dataset="basic")
+    for index in range(3):
+        db.insert_result(run_id, MODEL, "t1", index, f"a{index}", 3.0, 10.0)
+    db.insert_result(run_id, MODEL, "t2", 0, "b", 1.0, 10.0, status="error")
+    page = client.get(f"/runs/{run_id}/results?task_id=t1&limit=2").json()
+    assert page["n_matching"] == 3
+    assert [r["model_answer"] for r in page["results"]] == ["a0", "a1"]
+    rest = client.get(f"/runs/{run_id}/results?task_id=t1&limit=2&offset=2").json()
+    assert [r["model_answer"] for r in rest["results"]] == ["a2"]
+    errors = client.get(f"/runs/{run_id}/results?status=error").json()
+    assert errors["n_matching"] == 1 and errors["results"][0]["task_id"] == "t2"
+    assert client.get("/runs/999/results").status_code == 404
+    assert client.get(f"/runs/{run_id}/results?limit=500").status_code == 422
+
+
+def test_costs_average_only_comparable_runs_with_todays_settings(client):
+    current = main.GENERATION_CONFIG
+    good = db.create_run(dataset="basic", generation_config=current)
+    db.finish_run(good, "completed")
+    db.insert_result(good, MODEL, "t1", 0, "a", 4.0, 10.0, cost_usd=0.002, judge_cost_usd=0.01)
+    db.insert_result(good, MODEL, "t1", 1, "a", 4.0, 10.0, cost_usd=0.004, judge_cost_usd=None)
+    other_settings = db.create_run(dataset="basic", generation_config={**current, "reasoning": True})
+    db.finish_run(other_settings, "completed")
+    db.insert_result(other_settings, MODEL, "t1", 0, "a", 4.0, 10.0, cost_usd=9.0)
+    cancelled = db.create_run(dataset="basic", generation_config=current)
+    db.finish_run(cancelled, "failed")
+    db.insert_result(cancelled, MODEL, "t1", 0, "a", 4.0, 10.0, cost_usd=9.0)
+
+    rows = client.get("/costs?dataset=basic").json()
+    assert rows == [{"model_id": MODEL, "task_id": "t1", "n": 2, "n_cost": 2,
+                     "avg_cost_usd": pytest.approx(0.003), "avg_judge_cost_usd": pytest.approx(0.005)}]
+    assert client.get("/costs?dataset=nope").status_code == 404

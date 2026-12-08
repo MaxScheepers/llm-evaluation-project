@@ -14,6 +14,8 @@ Endpoints:
   GET  /results/{model_id}  — detailed results for one model
   GET  /runs                — list all evaluation runs with status
   GET  /runs/{run_id}       — one run with every single result
+  GET  /runs/{run_id}/results — results of one run, filtered and in pages
+  GET  /costs               — average cost per model and task of a dataset (cost estimates)
   GET  /health              — liveness check
 """
 
@@ -29,7 +31,13 @@ from pydantic import BaseModel, Field
 import database as db
 import leaderboard
 import schemas
-from config import DEFAULT_REPETITIONS, DEFAULT_TASKS_PER_CATEGORY, MAX_REPETITIONS, MAX_TASKS_PER_CATEGORY
+from config import (
+    DEFAULT_REPETITIONS,
+    DEFAULT_TASKS_PER_CATEGORY,
+    GENERATION_CONFIG,
+    MAX_REPETITIONS,
+    MAX_TASKS_PER_CATEGORY,
+)
 from evaluator import UnknownDatasetError, load_datasets, load_tasks, plan_run, run_evaluation, sync_tasks
 from models import build_default_models, configured_model_ids
 
@@ -254,6 +262,34 @@ def get_run(run_id: int) -> dict[str, Any]:
     if run is None:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found.")
     return {"run": run, "results": db.get_run_results(run_id)}
+
+
+@app.get("/runs/{run_id}/results", response_model=schemas.RunResultPage)
+def get_run_result_page(
+    run_id: int,
+    model_id: str | None = None,
+    task_id: str | None = None,
+    status: str | None = None,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+) -> dict[str, Any]:
+    """
+    Results of one run, filtered and paged in SQL. For clients that must not load a whole
+    run (the MCP server): reading a run of several MB while an evaluation runs slows it down.
+    """
+    if db.get_run(run_id) is None:
+        raise HTTPException(status_code=404, detail=f"Run {run_id} not found.")
+    return {
+        "n_matching": db.count_run_results(run_id, model_id, task_id, status),
+        "results": db.get_run_results(run_id, model_id, task_id, status, limit, offset),
+    }
+
+
+@app.get("/costs", response_model=list[schemas.CostRow])
+def get_costs(dataset: str = Query(min_length=1)) -> list[dict[str, Any]]:
+    """Average cost per model and task in the comparable runs of a dataset, with today's settings."""
+    _require_dataset(dataset)
+    return db.get_cost_history(dataset, GENERATION_CONFIG)
 
 
 @app.get("/health", response_model=schemas.Health)

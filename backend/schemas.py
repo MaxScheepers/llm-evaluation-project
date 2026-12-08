@@ -207,3 +207,19 @@ class RunResult(ResultFields):
 class RunDetail(ApiModel):
     run: Run
     results: list[RunResult]
+
+
+class RunResultPage(ApiModel):
+    n_matching: int  # results that match the filters, on all pages
+    results: list[RunResult]
+
+
+class CostRow(ApiModel):
+    """Average cost of one model on one task in the comparable runs of a dataset."""
+
+    model_id: str
+    task_id: str
+    n: int
+    n_cost: int  # results with a reported cost; 0 for local models
+    avg_cost_usd: float | None
+    avg_judge_cost_usd: float

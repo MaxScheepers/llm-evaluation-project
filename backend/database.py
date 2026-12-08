@@ -488,11 +488,38 @@ def list_runs() -> list[dict[str, Any]]:
     return [_run_dict(r) for r in rows]
 
 
-def get_run_results(run_id: int) -> list[dict[str, Any]]:
-    """Every result of one run, with model, task and judge details. Nothing is aggregated."""
+def _run_result_filter(
+    run_id: int, model_id: str | None, task_id: str | None, status: str | None
+) -> tuple[str, dict[str, Any]]:
+    """WHERE clause and parameters for the results of one run, optionally narrowed down."""
+    clauses, params = ["r.run_id = :run_id"], {"run_id": run_id}
+    for column, value in (("model_id", model_id), ("task_id", task_id), ("status", status)):
+        if value is not None:
+            clauses.append(f"r.{column} = :{column}")  # column names are fixed above
+            params[column] = value
+    return " AND ".join(clauses), params
+
+
+def get_run_results(
+    run_id: int,
+    model_id: str | None = None,
+    task_id: str | None = None,
+    status: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[dict[str, Any]]:
+    """
+    The results of one run, with model, task and judge details. Nothing is aggregated.
+    Without filters and limit: all of them. The order is stable, so offset pages through it.
+    """
+    where, params = _run_result_filter(run_id, model_id, task_id, status)
+    page = ""
+    if limit is not None:
+        page = " LIMIT :limit OFFSET :offset"
+        params = {**params, "limit": limit, "offset": offset}
     with get_connection() as conn:
         rows = conn.execute(
-            """SELECT r.id, r.model_id, m.name AS model_name, m.type AS model_type,
+            f"""SELECT r.id, r.model_id, m.name AS model_name, m.type AS model_type,
                       r.task_id, t.category, t.prompt, t.reference_answer, t.scoring_method, t.tests, t.rubric,
                       r.run_index, r.model_answer, r.correctness_score AS quality_score, r.latency_ms,
                       r.prompt_tokens, r.completion_tokens, r.cost_usd, r.judge_cost_usd,
@@ -502,11 +529,42 @@ def get_run_results(run_id: int) -> list[dict[str, Any]]:
                FROM results r
                JOIN tasks t  ON t.id = r.task_id
                JOIN models m ON m.id = r.model_id
-               WHERE r.run_id = ?
-               ORDER BY t.category, r.task_id, m.name, r.run_index""",
-            (run_id,),
+               WHERE {where}
+               ORDER BY t.category, r.task_id, m.name, r.run_index, r.id{page}""",
+            params,
         ).fetchall()
-    results = []
-    for row in rows:
-        results.append(result_dict(row))
-    return results
+    return [result_dict(row) for row in rows]
+
+
+def count_run_results(
+    run_id: int, model_id: str | None = None, task_id: str | None = None, status: str | None = None
+) -> int:
+    """How many results get_run_results returns without limit for the same filters."""
+    where, params = _run_result_filter(run_id, model_id, task_id, status)
+    with get_connection() as conn:
+        return conn.execute(f"SELECT COUNT(*) AS n FROM results r WHERE {where}", params).fetchone()["n"]
+
+
+def get_cost_history(dataset: str, generation_config: dict[str, Any]) -> list[dict[str, Any]]:
+    """
+    Average cost per model and task in the comparable runs of `dataset`, for cost estimates.
+
+    Only results that would count in the leaderboard (current scoring, unedited task, today's
+    judge) and runs with today's generation settings count: a run with another judge or with
+    reasoning on cost something else. n_cost counts the results with a reported cost (local
+    models have none); a missing judge cost means no judge call and counts as 0.
+    """
+    with get_connection() as conn:
+        rows = conn.execute(
+            f"""SELECT r.model_id, r.task_id, COUNT(*) AS n,
+                       COUNT(r.cost_usd) AS n_cost, AVG(r.cost_usd) AS avg_cost_usd,
+                       AVG(COALESCE(r.judge_cost_usd, 0)) AS avg_judge_cost_usd
+                FROM results r
+                WHERE r.run_id IN (SELECT id FROM runs WHERE {COMPARABLE_RUN}
+                                   AND dataset = :dataset AND generation_config = :generation_config)
+                  AND {COMPARABLE_RESULT}
+                GROUP BY r.model_id, r.task_id
+                ORDER BY r.model_id, r.task_id""",
+            {**comparable_params(), "dataset": dataset, "generation_config": json.dumps(generation_config)},
+        ).fetchall()
+    return [dict(row) for row in rows]
