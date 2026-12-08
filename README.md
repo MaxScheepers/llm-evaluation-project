@@ -4,7 +4,7 @@ Which LLM is good enough for a customer support chatbot, and which one is worth 
 This app runs local and cloud models on the same support tasks, scores every answer and
 shows the results in a leaderboard.
 
-**Stack:** Python · FastAPI · SQLite · NumPy · Next.js · Docker · Ollama · OpenRouter · MCP
+**Stack:** Python · FastAPI · SQLite · NumPy · Next.js · Docker · Ollama · OpenRouter
 
 ![Leaderboard](docs/screenshots/leaderboard.png)
 
@@ -64,8 +64,6 @@ What I learned from it:
 - Shows a leaderboard per run, per dataset or for all datasets, with cost, latency and
   confidence ranges.
 - Stores every answer and every judge verdict, so each score can be checked by hand.
-- Offers all data and the run controls to AI agents such as Claude Code through an
-  [MCP server](#mcp-server).
 
 ### Datasets
 
@@ -229,48 +227,6 @@ fails.
 
 ![Run detail](docs/screenshots/run-detail.png)
 
-## MCP server
-
-The [Model Context Protocol](https://modelcontextprotocol.io) lets an AI agent discover and
-call the tools of a server. The MCP server in [`mcp_server/`](mcp_server) gives Claude Code
-read access to all data and lets it start and cancel runs. Ask it, for example, "Which
-model is the cheapest one that is good enough on bank_support?" or "Why did mistral score low
-on bank_tone_002 in the last run?".
-
-```
-Claude Code ──HTTP /mcp──► mcp-server (127.0.0.1:8001) ──REST──► backend (127.0.0.1:8000)
-```
-
-- **A separate service in front of the REST API.** The server translates tool calls into
-  API calls and changes nothing in the backend. Validation and the ranking logic stay in
-  one place.
-- **Streamable HTTP, stateless.** Every request stands alone, as in remote MCP servers.
-- **Local only.** The port is published on `127.0.0.1` only, the server refuses requests
-  whose `Host` or `Origin` header does not name this machine (DNS rebinding), and it only
-  accepts a backend URL on a local host. There is no login, as in the rest of the app.
-- **Answers that fit a context window.** One run is 2.3 MB of JSON. The tools give an
-  overview first and details on request: task previews, one line per task for a model,
-  and run results in filtered pages.
-
-| Tool | What it does |
-|---|---|
-| `list_models`, `list_datasets`, `list_tasks`, `get_task` | What is evaluated |
-| `get_leaderboard`, `get_excluded_results`, `get_model_results` | Rankings and per-model results |
-| `list_runs`, `get_run` | Runs and their single answers |
-| `plan_run` | What a run would do, with the estimated cost from earlier runs |
-| `start_run`, `cancel_run` | Start or cancel a run (not read-only: Claude Code asks first) |
-
-The reading tools are marked read-only. `start_run` tells the agent to call `plan_run`
-first and to show the plan and the cost before it starts a run.
-
-The cost estimate needs no price list. OpenRouter reports the charged cost of every call,
-and the backend stores it, so `plan_run` adds up the average cost per model and task from
-earlier runs on the dataset. A model without earlier results shows as unknown, not as free.
-
-**Use it:** start the stack (`just start` or `just up`). The repository's
-[`.mcp.json`](.mcp.json) registers the server, so a new Claude Code session in this folder
-offers to connect it. Run its tests with `just mcp-test`.
-
 ## Limitations
 
 - **The judge is only partly validated.** I compared judge candidates with reference
@@ -301,8 +257,7 @@ offers to connect it. Run its tests with `just mcp-test`.
   and a clean environment. This is not a real sandbox. It is meant for trusted local use.
 - **Moving targets.** Cloud models change or are retired, so old scores may not match new
   ones.
-- **Single user.** One run at a time, one local database, no login. The MCP server has no
-  login either and is only reachable from this machine.
+- **Single user.** One run at a time, one local database, no login.
 
 ## What I would do next
 
