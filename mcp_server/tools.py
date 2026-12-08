@@ -77,6 +77,8 @@ def register(server: MCPServer, backend: Backend) -> None:
         is the allrounder (datasets weighted equally), scope 'last' the most recent run.
         Rows carry quality_score (0-5) with a confidence interval, rank, format rate,
         cost per 1000 answers in USD, median latency and consistency.
+        Show `rank` exactly as given, never renumber it: models with the same rank cannot be
+        told apart statistically. Unranked rows (ranked = false) have rank null.
         """
         return await backend.get("/results", {"dataset": dataset, "scope": scope, "run": run_id})
 

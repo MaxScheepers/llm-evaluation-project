@@ -18,7 +18,8 @@ from statistics import mean
 from typing import Any
 
 NOTE = (
-    "Estimate from the costs of earlier runs on this dataset. It is off when OpenRouter "
+    "Estimate from the costs of earlier runs on this dataset. Expect the real cost to differ "
+    "by about 10 %: the judge's answers vary in length. It is further off when OpenRouter "
     "prices, the judge model or the tasks have changed since."
 )
 
