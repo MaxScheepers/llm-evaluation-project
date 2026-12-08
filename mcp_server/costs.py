@@ -4,71 +4,63 @@ Cost estimate of a planned run, from what earlier runs on the same dataset reall
 OpenRouter reports the charged cost with every answer, and the backend stores it per result
 (cost_usd for the model's answer, judge_cost_usd for the judge). A price list is not needed:
 the history already holds the real price, the provider routing, and how long each model
-answers. Pure functions, no I/O.
+answers. GET /costs returns that history as averages per model and task, from comparable
+runs only (today's judge, scoring and generation settings, unedited tasks). Pure functions.
 
 Per model and task of the plan:
-  1. the average cost of that model on that task, if the task is unchanged since;
+  1. the model's average cost on that task;
   2. else the model's average over the other tasks of the dataset, counted as estimated;
   3. else unknown. A local model costs nothing.
 The judge works the same way, averaged over all models' answers to a task.
 """
 
-from collections import defaultdict
-from statistics import mean
 from typing import Any
 
 NOTE = (
-    "Estimate from the costs of earlier runs on this dataset. Expect the real cost to differ "
-    "by about 10 %: the judge's answers vary in length. It is further off when OpenRouter "
-    "prices, the judge model or the tasks have changed since."
+    "Estimate from the costs of earlier comparable runs on this dataset. Expect the real cost "
+    "to differ by about 10 %: the judge's answers vary in length. It is further off when "
+    "OpenRouter prices have changed since."
 )
 
 
-def _usable(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    # A changed task has a different prompt, so its old cost says little.
-    return [r for r in results if not r.get("task_changed")]
+def _weighted(rows: list[tuple[float, int]]) -> float | None:
+    """Mean of averages, each weighted by its number of results."""
+    total = sum(n for _, n in rows)
+    return sum(value * n for value, n in rows) / total if total else None
 
 
-def _model_costs(results: list[dict[str, Any]]) -> dict[str, dict[str, list[float]]]:
-    """model_id -> task_id -> costs of the model's answers."""
-    costs: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(list))
-    for r in results:
-        if r.get("cost_usd") is not None:
-            costs[r["model_id"]][r["task_id"]].append(r["cost_usd"])
-    return costs
-
-
-def _judge_costs(results: list[dict[str, Any]]) -> dict[str, list[float]]:
-    """task_id -> judge cost per answer. No judge cost means no judge call: 0."""
-    costs: dict[str, list[float]] = defaultdict(list)
-    for r in results:
-        costs[r["task_id"]].append(r.get("judge_cost_usd") or 0.0)
-    return costs
-
-
-def _per_task(task_ids: list[str], known: dict[str, list[float]]) -> tuple[float | None, int]:
+def _per_task(task_ids: list[str], known: dict[str, tuple[float, int]]) -> tuple[float | None, int]:
     """Sum of the average cost per task, and how many tasks fell back to the overall average."""
-    if not known:
+    overall = _weighted(list(known.values()))
+    if overall is None:
         return None, 0
-    overall = mean(c for costs in known.values() for c in costs)
     total, fallbacks = 0.0, 0
     for task_id in task_ids:
-        if known.get(task_id):
-            total += mean(known[task_id])
+        if task_id in known:
+            total += known[task_id][0]
         else:
             total += overall
             fallbacks += 1
     return total, fallbacks
 
 
+def _basis(fallbacks: int) -> str:
+    return "earlier results" if not fallbacks else f"earlier results, {fallbacks} task(s) estimated"
+
+
 def estimate(plan: dict[str, Any], history: list[dict[str, Any]]) -> dict[str, Any]:
     """
     plan:    the answer of GET /run/plan (models, task_ids, repetitions, judge_calls)
-    history: single results of earlier runs on the plan's dataset
+    history: the answer of GET /costs for the plan's dataset
     """
-    results = _usable(history)
-    model_costs = _model_costs(results)
     task_ids, reps = plan["task_ids"], plan["repetitions"]
+
+    model_costs: dict[str, dict[str, tuple[float, int]]] = {}
+    judge_by_task: dict[str, list[tuple[float, int]]] = {}
+    for row in history:
+        if row["avg_cost_usd"] is not None and row["n_cost"]:
+            model_costs.setdefault(row["model_id"], {})[row["task_id"]] = (row["avg_cost_usd"], row["n_cost"])
+        judge_by_task.setdefault(row["task_id"], []).append((row["avg_judge_cost_usd"], row["n"]))
 
     models, unknown, total = [], [], 0.0
     for model in plan["models"]:
@@ -81,21 +73,19 @@ def estimate(plan: dict[str, Any], history: list[dict[str, Any]]) -> dict[str, A
             unknown.append(model_id)
             models.append({"model_id": model_id, "cost_usd": None, "basis": "unknown: no earlier results"})
             continue
-        cost = per_run * reps
-        total += cost
-        basis = "earlier results" if not fallbacks else f"earlier results, {fallbacks} task(s) estimated"
-        models.append({"model_id": model_id, "cost_usd": round(cost, 4), "basis": basis})
+        total += per_run * reps
+        models.append({"model_id": model_id, "cost_usd": round(per_run * reps, 4), "basis": _basis(fallbacks)})
 
     judge: dict[str, Any] = {"cost_usd": None, "basis": "no judge calls planned"}
     if plan.get("judge_calls") or plan.get("max_extraction_calls"):
-        per_answer, fallbacks = _per_task(task_ids, _judge_costs(results))
+        judge_known = {task: (_weighted(rows), sum(n for _, n in rows)) for task, rows in judge_by_task.items()}
+        per_answer, fallbacks = _per_task(task_ids, judge_known)
         if per_answer is None:
             judge = {"cost_usd": None, "basis": "unknown: no earlier results"}
         else:
             cost = per_answer * len(plan["models"]) * reps
             total += cost
-            basis = "earlier results" if not fallbacks else f"earlier results, {fallbacks} task(s) estimated"
-            judge = {"cost_usd": round(cost, 4), "basis": basis}
+            judge = {"cost_usd": round(cost, 4), "basis": _basis(fallbacks)}
 
     complete = not unknown and not judge["basis"].startswith("unknown")
     return {

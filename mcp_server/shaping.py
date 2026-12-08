@@ -83,31 +83,27 @@ def model_detail(detail: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# Per-model fields of a single run's leaderboard that summarize the run.
+RUN_SUMMARY_FIELDS = ("model_id", "rank", "quality_score", "n_valid", "n_total", "n_judge_error",
+                      "format_rate", "latency_ms", "cost_per_1000_usd")
+
+
 def run_page(
-    detail: dict[str, Any],
+    run: dict[str, Any],
+    leaderboard: list[dict[str, Any]],
+    page: dict[str, Any],
     *,
-    model_id: str | None,
-    task_id: str | None,
-    status: str | None,
     limit: int,
     offset: int,
     details: bool,
 ) -> dict[str, Any]:
     """Run metadata, a summary per model, and one page of the filtered results."""
-    results = detail["results"]
-    selected = [
-        r for r in results
-        if (model_id is None or r["model_id"] == model_id)
-        and (task_id is None or r["task_id"] == task_id)
-        and (status is None or r["status"] == status)
-    ]
-    page = selected[offset:offset + limit]
+    results = page["results"]
     return {
-        "run": detail["run"],
-        "models": summarize_by(results, "model_id"),
-        "n_results": len(results),
-        "n_matching": len(selected),
+        "run": run,
+        "models": [{k: row.get(k) for k in RUN_SUMMARY_FIELDS} for row in leaderboard],
+        "n_matching": page["n_matching"],
         "offset": offset,
-        "results": page if details else [compact_result(r) for r in page],
-        "next_offset": offset + limit if offset + limit < len(selected) else None,
+        "results": results if details else [compact_result(r) for r in results],
+        "next_offset": offset + limit if offset + limit < page["n_matching"] else None,
     }

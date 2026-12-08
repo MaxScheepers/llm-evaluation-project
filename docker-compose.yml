@@ -36,7 +36,8 @@ services:
     build:
       context: ./mcp_server
     ports:
-      # 127.0.0.1 only, like the backend: the server has no login.
+      # 127.0.0.1 only, like the backend: the server has no login. To use another host
+      # port, also set MCP_PUBLIC_PORT to it: the server checks the port in the Host header.
       - "127.0.0.1:8001:8001"
     environment:
       # The backend service in the compose network. Only local hosts are accepted.

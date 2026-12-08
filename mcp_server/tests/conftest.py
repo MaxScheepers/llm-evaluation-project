@@ -34,6 +34,17 @@ def result(model_id: str, task_id: str, cost: float | None, judge: float | None 
     }
 
 
+def cost(model_id: str, task_id: str, avg: float | None, judge: float = 0.01, n: int = 1) -> dict[str, Any]:
+    """A row of GET /costs."""
+    return {"model_id": model_id, "task_id": task_id, "n": n, "n_cost": 0 if avg is None else n,
+            "avg_cost_usd": avg, "avg_judge_cost_usd": judge}
+
+
+COSTS = [
+    cost("ollama-small", "t1", None), cost("ollama-small", "t2", None),
+    cost("openrouter-big", "t1", 0.002), cost("openrouter-big", "t2", 0.004),
+]
+
 RUN_1 = {
     "run": {"id": 1, "dataset": "support", "status": "completed"},
     "results": [
@@ -58,10 +69,19 @@ class FakeBackend:
         if method == "GET" and path == "/runs":
             return httpx.Response(200, json=[{"id": 1, "dataset": "support", "status": "completed"},
                                              {"id": 2, "dataset": "other", "status": "completed"}])
-        if method == "GET" and path == "/runs/1":
-            return httpx.Response(200, json=RUN_1)
+        if method == "GET" and path == "/runs/1/results":
+            params = request.url.params
+            rows = [r for r in RUN_1["results"]
+                    if all(params.get(k) in (None, r[k]) for k in ("model_id", "task_id", "status"))]
+            offset, limit = int(params.get("offset", 0)), int(params.get("limit", 20))
+            return httpx.Response(200, json={"n_matching": len(rows), "results": rows[offset:offset + limit]})
         if method == "GET" and path.startswith("/runs/"):
-            return httpx.Response(404, json={"detail": f"Run {path.split('/')[-1]} not found."})
+            return httpx.Response(404, json={"detail": f"Run {path.split('/')[2]} not found."})
+        if method == "GET" and path == "/results":
+            return httpx.Response(200, json=[{"model_id": "openrouter-big", "rank": 1, "quality_score": 4.0,
+                                              "n_valid": 2, "n_total": 2, "extra": "dropped"}])
+        if method == "GET" and path == "/costs":
+            return httpx.Response(200, json=COSTS)
         if method == "GET" and path == "/run/plan":
             return httpx.Response(200, json=RUN_PLAN)
         if method == "GET" and path == "/tasks":

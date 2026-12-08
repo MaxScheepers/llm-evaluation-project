@@ -8,7 +8,7 @@ The stack has four parts:
 |------|-----------|---------------|-----|
 | Frontend | Next.js app (leaderboard, runs, tasks) | Docker container | http://localhost:3000 |
 | Backend | FastAPI app and SQLite database | Docker container | http://localhost:8000 |
-| MCP server | Tools for Claude Code (see the [README](README.md#mcp-server)) | Docker container | http://127.0.0.1:8001/mcp |
+| MCP server | Tools for Claude Code and other MCP clients ([`mcp_server/`](mcp_server), registered in [`.mcp.json`](.mcp.json)) | Docker container | http://127.0.0.1:8001/mcp |
 | Ollama | Runs the local models and the judge model | Directly on your machine | http://localhost:11434 |
 
 Cloud models (OpenRouter) are optional. Everything else runs locally.
@@ -140,7 +140,7 @@ This command:
 | http://localhost:3000 | Frontend |
 | http://localhost:8000/docs | API documentation (Swagger) |
 | http://localhost:8000/health | Health check |
-| http://127.0.0.1:8001/mcp | MCP server for Claude Code (not a web page, see the [README](README.md#mcp-server)) |
+| http://127.0.0.1:8001/mcp | MCP server for Claude Code (not a web page; [`.mcp.json`](.mcp.json) registers it) |
 | http://localhost:10350 | Tilt dashboard with logs |
 
 Stop everything with `Ctrl+C` in the terminal, then run `just stop` to remove the containers.

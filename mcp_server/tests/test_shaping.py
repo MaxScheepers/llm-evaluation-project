@@ -17,21 +17,31 @@ def test_compact_task_keeps_a_preview_only():
     assert shaped["prompt_preview"].startswith("x" * 200) and "300 more" in shaped["prompt_preview"]
 
 
-def test_run_page_filters_and_pages():
-    page = shaping.run_page(RUN_1, model_id="openrouter-big", task_id=None, status=None, limit=1, offset=0, details=False)
-    assert page["n_results"] == 4 and page["n_matching"] == 2
-    assert [r["task_id"] for r in page["results"]] == ["t1"]
-    assert page["next_offset"] == 1
-    last = shaping.run_page(RUN_1, model_id="openrouter-big", task_id=None, status=None, limit=1, offset=1, details=False)
+def page_of(results, n_matching=None):
+    return {"n_matching": len(results) if n_matching is None else n_matching, "results": results}
+
+
+def test_run_page_says_where_the_next_page_starts():
+    rows = RUN_1["results"]
+    first = shaping.run_page(RUN_1["run"], [], page_of(rows[:2], 4), limit=2, offset=0, details=False)
+    assert first["next_offset"] == 2 and first["n_matching"] == 4
+    last = shaping.run_page(RUN_1["run"], [], page_of(rows[2:], 4), limit=2, offset=2, details=False)
     assert last["next_offset"] is None
 
 
 def test_run_page_leaves_out_heavy_fields_unless_asked():
-    compact = shaping.run_page(RUN_1, model_id=None, task_id="t1", status=None, limit=10, offset=0, details=False)
-    full = shaping.run_page(RUN_1, model_id=None, task_id="t1", status=None, limit=10, offset=0, details=True)
+    rows = RUN_1["results"][:1]
+    compact = shaping.run_page(RUN_1["run"], [], page_of(rows), limit=10, offset=0, details=False)
+    full = shaping.run_page(RUN_1["run"], [], page_of(rows), limit=10, offset=0, details=True)
     assert "judge_raw" not in compact["results"][0] and "prompt" not in compact["results"][0]
     assert len(compact["results"][0]["model_answer"]) < 600
     assert full["results"][0]["judge_raw"] == "{}" and len(full["results"][0]["model_answer"]) == 600
+
+
+def test_run_page_keeps_only_the_summary_fields_of_the_leaderboard():
+    board = [{"model_id": "m", "rank": 1, "quality_score": 4.0, "breakdown": {"x": 1}}]
+    shaped = shaping.run_page(RUN_1["run"], board, page_of([]), limit=10, offset=0, details=False)
+    assert shaped["models"][0]["rank"] == 1 and "breakdown" not in shaped["models"][0]
 
 
 def test_summary_per_model():

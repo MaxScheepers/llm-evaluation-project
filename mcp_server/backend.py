@@ -46,15 +46,28 @@ class Backend:
                 ) from exc
         if response.is_error:
             raise ToolError(f"Backend answered {response.status_code}: {_detail(response)}")
-        return response.json()
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise ToolError(f"Backend answered {response.status_code} without JSON: {_snippet(response)}") from exc
+
+
+def _snippet(response: httpx.Response) -> str:
+    return response.text[:300] or response.reason_phrase
 
 
 def _detail(response: httpx.Response) -> str:
     """FastAPI puts the reason into `detail`: a string, or a list of validation errors."""
     try:
-        detail = response.json().get("detail")
+        body = response.json()
     except ValueError:
-        return response.text[:300] or response.reason_phrase
+        return _snippet(response)  # e.g. an HTML error page of a proxy
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if detail is None:
+        return _snippet(response)
     if isinstance(detail, list):
-        return "; ".join(f"{'.'.join(map(str, e.get('loc', [])))}: {e.get('msg')}" for e in detail)
+        return "; ".join(
+            f"{'.'.join(map(str, e.get('loc', [])))}: {e.get('msg')}" if isinstance(e, dict) else str(e)
+            for e in detail
+        )
     return str(detail)

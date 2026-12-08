@@ -38,13 +38,14 @@ async def test_schema_limits_reject_bad_arguments_before_the_backend(client, fak
     assert fake.requests == []
 
 
-async def test_plan_run_adds_the_cost_estimate_from_runs_of_the_dataset(client, fake):
+async def test_plan_run_adds_the_cost_estimate_from_the_cost_history(client, fake):
     result = await client.call_tool("plan_run", {"dataset": "support"})
     plan = result.structured_content
     assert plan["evaluations"] == 4
     assert plan["cost_estimate"]["total_usd"] == pytest.approx(0.006 + 0.04)
-    fetched = [r.url.path for r in fake.requests]
-    assert "/runs/1" in fetched and "/runs/2" not in fetched  # run 2 is another dataset
+    # Two small requests; no run is loaded as a whole.
+    assert [(r.url.path, r.url.params.get("dataset")) for r in fake.requests] == [
+        ("/run/plan", "support"), ("/costs", "support")]
 
 
 async def test_start_run_posts_the_settings(client, fake):
@@ -68,10 +69,29 @@ async def test_get_task_and_unknown_task(client):
     assert missing.is_error and "list_tasks" in missing.content[0].text
 
 
-async def test_get_run_is_paged(client):
-    result = await client.call_tool("get_run", {"run_id": 1, "limit": 3})
+async def test_get_run_is_paged_by_the_backend(client, fake):
+    result = await client.call_tool("get_run", {"run_id": 1, "model_id": "openrouter-big", "limit": 1})
     page = result.structured_content
-    assert len(page["results"]) == 3 and page["next_offset"] == 3
+    assert page["n_matching"] == 2 and len(page["results"]) == 1 and page["next_offset"] == 1
+    assert page["run"]["dataset"] == "support"
+    assert page["models"] == [{"model_id": "openrouter-big", "rank": 1, "quality_score": 4.0, "n_valid": 2,
+                               "n_total": 2, "n_judge_error": None, "format_rate": None, "latency_ms": None,
+                               "cost_per_1000_usd": None}]
+    assert "/runs/1" not in [r.url.path for r in fake.requests]  # never the whole run
+    assert fake.requests[-1].url.params["model_id"] == "openrouter-big"
+
+
+async def test_get_run_with_details_allows_small_pages_only(client, fake):
+    result = await client.call_tool("get_run", {"run_id": 1, "details": True, "limit": 50})
+    assert result.is_error and "at most 10" in result.content[0].text
+    assert fake.requests == []
+    ok = await client.call_tool("get_run", {"run_id": 1, "details": True, "limit": 10})
+    assert not ok.is_error
+
+
+async def test_get_run_of_an_unknown_run(client):
+    result = await client.call_tool("get_run", {"run_id": 7})
+    assert result.is_error and "list_runs" in result.content[0].text
 
 
 @pytest.mark.parametrize("model_id", ["../runs", "../../run/plan?dataset=x", "a#b"])

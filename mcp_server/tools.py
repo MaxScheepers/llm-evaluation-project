@@ -5,7 +5,6 @@ reads to decide which tool to call, so they say when to use a tool, not only wha
 Reading tools carry read_only_hint, so a client may allow them without asking each time.
 """
 
-import asyncio
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
@@ -34,6 +33,7 @@ Scope = Annotated[
 ]
 RunId = Annotated[int | None, Field(ge=1, description="Restrict to one run (needs its dataset).")]
 # Same limits as the backend (backend/config.py); the backend checks them again.
+MAX_DETAIL_PAGE = 10
 Repetitions = Annotated[int, Field(ge=1, le=5, description="How often every task is asked (1-5).")]
 TasksPerCategory = Annotated[int, Field(ge=1, le=10, description="Tasks per category (1-10).")]
 
@@ -117,20 +117,33 @@ def register(server: MCPServer, backend: Backend) -> None:
         model_id: Annotated[str | None, Field(description="Only results of this model.")] = None,
         task_id: Annotated[str | None, Field(description="Only results of this task.")] = None,
         status: Annotated[str | None, Field(description="Only results with this status, e.g. 'ok'.")] = None,
-        limit: Annotated[int, Field(ge=1, le=100, description="Results per page.")] = 20,
+        limit: Annotated[
+            int, Field(ge=1, le=100, description=f"Results per page; at most {MAX_DETAIL_PAGE} with details.")
+        ] = 20,
         offset: Annotated[int, Field(ge=0, description="First result of the page; use next_offset.")] = 0,
         details: Annotated[
-            bool, Field(description="Include prompt, reference answer and the judge's checks; answers uncut.")
+            bool,
+            Field(description="Include prompt, reference answer and the judge's output; answers uncut. "
+                              "About 10 KB per result: filter by model_id and task_id first."),
         ] = False,
     ) -> dict[str, Any]:
         """
         One run: its settings, a summary per model, and one page of single results (answer,
         score, latency, tokens, cost). Filter by model and task to look at specific answers.
         """
-        detail = await backend.get(f"/runs/{run_id}")
-        return shaping.run_page(
-            detail, model_id=model_id, task_id=task_id, status=status, limit=limit, offset=offset, details=details
-        )
+        if details and limit > MAX_DETAIL_PAGE:
+            raise ToolError(
+                f"With details=true, limit can be at most {MAX_DETAIL_PAGE}: each result is about 10 KB. "
+                "Narrow the results down with model_id and task_id."
+            )
+        # Small requests only: loading a whole run (several MB) slows down a running evaluation.
+        run = next((r for r in await backend.get("/runs") if r["id"] == run_id), None)
+        if run is None:
+            raise ToolError(f"No run with id {run_id}. Use list_runs to see the ids.")
+        leaderboard = await backend.get("/results", {"dataset": run["dataset"], "run": run_id})
+        params = {"model_id": model_id, "task_id": task_id, "status": status, "limit": limit, "offset": offset}
+        page = await backend.get(f"/runs/{run_id}/results", params)
+        return shaping.run_page(run, leaderboard, page, limit=limit, offset=offset, details=details)
 
     @server.tool(annotations=READ_ONLY)
     async def plan_run(
@@ -143,9 +156,8 @@ def register(server: MCPServer, backend: Backend) -> None:
         """
         params = {"dataset": dataset, "repetitions": repetitions, "tasks_per_category": tasks_per_category}
         plan = await backend.get("/run/plan", params)
-        earlier = [r["id"] for r in await backend.get("/runs") if r["dataset"] == dataset and r["status"] != "running"]
-        details = await asyncio.gather(*(backend.get(f"/runs/{run_id}") for run_id in earlier))
-        history = [result for detail in details for result in detail["results"]]
+        # Averages per model and task, computed in the backend from comparable runs only.
+        history = await backend.get("/costs", {"dataset": dataset})
         return {**plan, "cost_estimate": costs.estimate(plan, history)}
 
     @server.tool(annotations=STARTS_RUN)

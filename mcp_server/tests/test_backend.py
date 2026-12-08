@@ -33,3 +33,19 @@ async def test_unreachable_backend_says_how_to_start_it():
 
     with pytest.raises(ToolError, match="just up"):
         await Backend("http://backend:8000", transport=httpx.MockTransport(refuse)).get("/models")
+
+
+async def test_html_error_page_reaches_the_model_as_text():
+    response = httpx.Response(502, text="<html>Bad Gateway</html>")
+    with pytest.raises(ToolError, match="502: <html>Bad Gateway"):
+        await backend_answering(response).get("/models")
+
+
+async def test_error_body_that_is_not_an_object():
+    with pytest.raises(ToolError, match="500"):
+        await backend_answering(httpx.Response(500, json=["boom"])).get("/models")
+
+
+async def test_success_without_json_is_a_readable_error():
+    with pytest.raises(ToolError, match="without JSON"):
+        await backend_answering(httpx.Response(200, text="not json")).get("/models")
